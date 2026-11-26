@@ -1,0 +1,412 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authorized platform administrator record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID of the administrator" },
+        "email": { "type": "string", "format": "email", "description": "Administrator email" },
+        "displayName": { "type": "string", "description": "Administrator name" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" }
+      },
+      "required": ["uid", "email", "displayName", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private authenticated user account and PII profile.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string", "description": "Full name" },
+        "email": { "type": "string", "format": "email", "description": "Account email" },
+        "phone": { "type": "string", "description": "Optional phone number" },
+        "photoUrl": { "type": "string", "description": "Optional profile photo URL" },
+        "role": { "type": "string", "enum": ["CUSTOMER", "VENDOR", "ADMIN"], "description": "Authorized platform role" },
+        "accountStatus": { "type": "string", "enum": ["ACTIVE", "SUSPENDED"], "description": "Account status" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" }
+      },
+      "required": ["uid", "displayName", "email", "role", "accountStatus", "createdAt", "updatedAt"]
+    },
+    "Address": {
+      "title": "Address",
+      "description": "Customer saved delivery address in Pakistan.",
+      "type": "object",
+      "properties": {
+        "label": { "type": "string", "description": "Address label such as Home or Office" },
+        "recipientName": { "type": "string", "description": "Recipient full name" },
+        "phone": { "type": "string", "description": "Contact phone number" },
+        "streetAddress": { "type": "string", "description": "Street address details" },
+        "city": { "type": "string", "description": "City in Pakistan" },
+        "province": { "type": "string", "description": "Province name" },
+        "postalCode": { "type": "string", "description": "Postal code" },
+        "defaultAddress": { "type": "boolean", "description": "Whether this is the default shipping address" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" }
+      },
+      "required": ["label", "recipientName", "phone", "streetAddress", "city", "province", "defaultAddress", "createdAt", "updatedAt"]
+    },
+    "CartItem": {
+      "title": "CartItem",
+      "description": "Item in a customer's synchronized multi-vendor cart.",
+      "type": "object",
+      "properties": {
+        "productId": { "type": "string", "description": "Product document ID" },
+        "vendorId": { "type": "string", "description": "Vendor storefront ID" },
+        "vendorOwnerUid": { "type": "string", "description": "Vendor owner UID" },
+        "vendorName": { "type": "string", "description": "Vendor store name" },
+        "productName": { "type": "string", "description": "Product title" },
+        "imageKey": { "type": "string", "description": "Bundled drawable key or URL" },
+        "unitPricePkr": { "type": "number", "description": "Unit selling price in PKR" },
+        "originalPricePkr": { "type": "number", "description": "Original MRP in PKR" },
+        "quantity": { "type": "integer", "description": "Requested item quantity" },
+        "selectedSize": { "type": "string", "description": "Chosen size variant" },
+        "selectedColor": { "type": "string", "description": "Chosen color variant" },
+        "selected": { "type": "boolean", "description": "Whether included in checkout" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" }
+      },
+      "required": ["productId", "vendorId", "vendorOwnerUid", "vendorName", "productName", "imageKey", "unitPricePkr", "originalPricePkr", "quantity", "selectedSize", "selectedColor", "selected", "createdAt", "updatedAt"]
+    },
+    "WishlistItem": {
+      "title": "WishlistItem",
+      "description": "Saved wishlist product reference.",
+      "type": "object",
+      "properties": {
+        "productId": { "type": "string", "description": "Product document ID" },
+        "vendorId": { "type": "string", "description": "Vendor storefront ID" },
+        "vendorName": { "type": "string", "description": "Vendor store name" },
+        "productName": { "type": "string", "description": "Product title" },
+        "imageKey": { "type": "string", "description": "Bundled drawable key or URL" },
+        "pricePkr": { "type": "number", "description": "Selling price in PKR" },
+        "originalPricePkr": { "type": "number", "description": "Original price in PKR" },
+        "rating": { "type": "number", "description": "Product rating" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" }
+      },
+      "required": ["productId", "vendorId", "vendorName", "productName", "imageKey", "pricePkr", "originalPricePkr", "rating", "createdAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Marketplace category and subcategory metadata.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Category display name" },
+        "slug": { "type": "string", "description": "URL-safe slug" },
+        "iconKey": { "type": "string", "description": "Icon identifier" },
+        "tintHex": { "type": "string", "description": "Pastel container hex color" },
+        "productCount": { "type": "integer", "description": "Cached product count" },
+        "active": { "type": "boolean", "description": "Whether visible in marketplace" },
+        "sortOrder": { "type": "integer", "description": "Display ordering index" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" }
+      },
+      "required": ["name", "slug", "iconKey", "tintHex", "productCount", "active", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "Banner": {
+      "title": "Banner",
+      "description": "Homepage promotional banner.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "description": "Primary campaign headline" },
+        "subtitle": { "type": "string", "description": "Campaign subtitle" },
+        "badgeText": { "type": "string", "description": "Top label badge" },
+        "ctaText": { "type": "string", "description": "Call-to-action label" },
+        "promoCode": { "type": "string", "description": "Optional coupon code" },
+        "imageKey": { "type": "string", "description": "Banner image asset key" },
+        "active": { "type": "boolean", "description": "Published status" },
+        "sortOrder": { "type": "integer", "description": "Carousel sort order" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" }
+      },
+      "required": ["title", "subtitle", "badgeText", "ctaText", "imageKey", "active", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "Vendor": {
+      "title": "Vendor",
+      "description": "Public vendor storefront and application status (no personal PII).",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "ownerName": { "type": "string", "description": "Seller display name" },
+        "storeName": { "type": "string", "description": "Storefront name" },
+        "slug": { "type": "string", "description": "URL-safe store slug" },
+        "description": { "type": "string", "description": "Storefront description and policies" },
+        "city": { "type": "string", "description": "Business city" },
+        "province": { "type": "string", "description": "Business province" },
+        "businessCategory": { "type": "string", "description": "Primary category" },
+        "applicationStatus": { "type": "string", "enum": ["SUBMITTED", "UNDER_REVIEW", "APPROVED", "REJECTED", "SUSPENDED"], "description": "Verification workflow state" },
+        "active": { "type": "boolean", "description": "Whether storefront is live" },
+        "featured": { "type": "boolean", "description": "Featured store flag" },
+        "commissionRate": { "type": "number", "description": "Platform commission percentage (0-50)" },
+        "rating": { "type": "number", "description": "Average store rating" },
+        "rejectionReason": { "type": "string", "description": "Optional admin rejection note" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" }
+      },
+      "required": ["ownerUid", "ownerName", "storeName", "slug", "description", "city", "province", "businessCategory", "applicationStatus", "active", "featured", "commissionRate", "rating", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Vendor product listing with variants, pricing in PKR, and inventory.",
+      "type": "object",
+      "properties": {
+        "vendorId": { "type": "string", "description": "Owning vendor document ID" },
+        "vendorOwnerUid": { "type": "string", "description": "Denormalized vendor owner UID for security rules" },
+        "vendorName": { "type": "string", "description": "Vendor store name" },
+        "name": { "type": "string", "description": "Product title" },
+        "brand": { "type": "string", "description": "Brand name" },
+        "description": { "type": "string", "description": "Product description" },
+        "material": { "type": "string", "description": "Material and specs summary" },
+        "categoryId": { "type": "string", "description": "Category ID" },
+        "categoryName": { "type": "string", "description": "Category display name" },
+        "sku": { "type": "string", "description": "Stock keeping unit" },
+        "imageKey": { "type": "string", "description": "Primary product image key or URL" },
+        "pricePkr": { "type": "number", "description": "Current selling price in PKR" },
+        "originalPricePkr": { "type": "number", "description": "Original list price in PKR" },
+        "stock": { "type": "integer", "description": "Available inventory units" },
+        "incomingStock": { "type": "integer", "description": "Planned incoming stock units" },
+        "sizes": { "type": "array", "description": "Available size variants (max 10)" },
+        "colors": { "type": "array", "description": "Available color variants (max 10)" },
+        "rating": { "type": "number", "description": "Average rating" },
+        "reviewCount": { "type": "integer", "description": "Total review count" },
+        "moderationStatus": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"], "description": "Admin moderation status" },
+        "featured": { "type": "boolean", "description": "Featured on home" },
+        "active": { "type": "boolean", "description": "Active listing flag" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" }
+      },
+      "required": ["vendorId", "vendorOwnerUid", "vendorName", "name", "brand", "description", "material", "categoryId", "categoryName", "sku", "imageKey", "pricePkr", "originalPricePkr", "stock", "incomingStock", "sizes", "colors", "rating", "reviewCount", "moderationStatus", "featured", "active", "createdAt", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Parent multi-vendor customer order.",
+      "type": "object",
+      "properties": {
+        "orderNumber": { "type": "string", "description": "Human-readable order code" },
+        "customerId": { "type": "string", "description": "Customer Firebase Auth UID" },
+        "customerName": { "type": "string", "description": "Customer name" },
+        "itemSubtotalPkr": { "type": "number", "description": "Total items subtotal in PKR" },
+        "discountTotalPkr": { "type": "number", "description": "Applied coupon/promo discount in PKR" },
+        "shippingTotalPkr": { "type": "number", "description": "Combined multi-vendor shipping fee in PKR" },
+        "grandTotalPkr": { "type": "number", "description": "Final order payable total in PKR" },
+        "currency": { "type": "string", "description": "Currency code (PKR)" },
+        "couponCode": { "type": "string", "description": "Optional applied coupon code" },
+        "shippingLabel": { "type": "string", "description": "Delivery address label" },
+        "shippingAddressLine": { "type": "string", "description": "Full delivery address" },
+        "shippingCity": { "type": "string", "description": "Delivery city" },
+        "paymentMethod": { "type": "string", "enum": ["COD", "JAZZCASH", "EASYPAISA"], "description": "Selected payment method" },
+        "paymentStatus": { "type": "string", "enum": ["PENDING_COD", "PENDING_VERIFICATION", "PAID", "REFUNDED"], "description": "Payment verification status" },
+        "orderStatus": { "type": "string", "enum": ["PENDING_CONFIRMATION", "CONFIRMED", "PROCESSING", "PACKED", "SHIPPED", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED", "RETURN_REQUESTED", "REFUNDED"], "description": "Derived parent order status" },
+        "vendorCount": { "type": "integer", "description": "Number of vendor sub-orders" },
+        "itemCount": { "type": "integer", "description": "Total item units" },
+        "primaryItemName": { "type": "string", "description": "Lead product title" },
+        "primaryItemImageKey": { "type": "string", "description": "Lead product image key" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" }
+      },
+      "required": ["orderNumber", "customerId", "customerName", "itemSubtotalPkr", "discountTotalPkr", "shippingTotalPkr", "grandTotalPkr", "currency", "shippingLabel", "shippingAddressLine", "shippingCity", "paymentMethod", "paymentStatus", "orderStatus", "vendorCount", "itemCount", "primaryItemName", "primaryItemImageKey", "createdAt", "updatedAt"]
+    },
+    "VendorOrder": {
+      "title": "VendorOrder",
+      "description": "Child vendor shipment order split from a parent multi-vendor order.",
+      "type": "object",
+      "properties": {
+        "parentOrderId": { "type": "string", "description": "Parent order document ID" },
+        "orderNumber": { "type": "string", "description": "Parent order number" },
+        "customerId": { "type": "string", "description": "Customer UID" },
+        "customerName": { "type": "string", "description": "Customer display name" },
+        "vendorId": { "type": "string", "description": "Vendor storefront ID" },
+        "vendorOwnerUid": { "type": "string", "description": "Vendor owner UID" },
+        "vendorName": { "type": "string", "description": "Vendor store name" },
+        "itemsSummary": { "type": "string", "description": "Concise line-item summary" },
+        "itemCount": { "type": "integer", "description": "Units in this vendor shipment" },
+        "primaryItemName": { "type": "string", "description": "Primary product title" },
+        "primaryItemImageKey": { "type": "string", "description": "Primary product image key" },
+        "subtotalPkr": { "type": "number", "description": "Vendor items subtotal" },
+        "discountPkr": { "type": "number", "description": "Proportional discount" },
+        "shippingFeePkr": { "type": "number", "description": "Vendor shipment delivery charge" },
+        "commissionRate": { "type": "number", "description": "Applied platform commission percentage" },
+        "commissionPkr": { "type": "number", "description": "Calculated platform commission in PKR" },
+        "vendorNetPkr": { "type": "number", "description": "Net vendor payable amount in PKR" },
+        "fulfillmentStatus": { "type": "string", "enum": ["PENDING_CONFIRMATION", "CONFIRMED", "PROCESSING", "PACKED", "SHIPPED", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED", "RETURN_REQUESTED", "REFUNDED"], "description": "Shipment fulfillment stage" },
+        "trackingNumber": { "type": "string", "description": "Optional courier tracking code" },
+        "shippingCity": { "type": "string", "description": "Destination city" },
+        "paymentMethod": { "type": "string", "enum": ["COD", "JAZZCASH", "EASYPAISA"], "description": "Order payment method" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" }
+      },
+      "required": ["parentOrderId", "orderNumber", "customerId", "customerName", "vendorId", "vendorOwnerUid", "vendorName", "itemsSummary", "itemCount", "primaryItemName", "primaryItemImageKey", "subtotalPkr", "discountPkr", "shippingFeePkr", "commissionRate", "commissionPkr", "vendorNetPkr", "fulfillmentStatus", "shippingCity", "paymentMethod", "createdAt", "updatedAt"]
+    },
+    "LedgerEntry": {
+      "title": "LedgerEntry",
+      "description": "Immutable financial ledger record for commission and vendor settlement.",
+      "type": "object",
+      "properties": {
+        "vendorId": { "type": "string", "description": "Vendor ID" },
+        "vendorOwnerUid": { "type": "string", "description": "Vendor owner UID" },
+        "parentOrderId": { "type": "string", "description": "Related parent order ID" },
+        "vendorOrderId": { "type": "string", "description": "Related vendor order ID" },
+        "entryType": { "type": "string", "enum": ["SALE_CREDIT", "REFUND_ADJUSTMENT", "PAYOUT_DEBIT"], "description": "Ledger entry type" },
+        "grossAmountPkr": { "type": "number", "description": "Gross order value in PKR" },
+        "commissionPkr": { "type": "number", "description": "Platform commission in PKR" },
+        "netAmountPkr": { "type": "number", "description": "Signed net balance change in PKR" },
+        "note": { "type": "string", "description": "Ledger entry description" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" }
+      },
+      "required": ["vendorId", "vendorOwnerUid", "parentOrderId", "vendorOrderId", "entryType", "grossAmountPkr", "commissionPkr", "netAmountPkr", "note", "createdAt"]
+    },
+    "PayoutRequest": {
+      "title": "PayoutRequest",
+      "description": "Vendor payout settlement request reviewed by administrators.",
+      "type": "object",
+      "properties": {
+        "vendorId": { "type": "string", "description": "Vendor ID" },
+        "vendorOwnerUid": { "type": "string", "description": "Vendor owner UID" },
+        "vendorName": { "type": "string", "description": "Vendor store name" },
+        "amountPkr": { "type": "number", "description": "Requested payout amount in PKR" },
+        "bankAccountLabel": { "type": "string", "description": "Masked destination bank or wallet label" },
+        "status": { "type": "string", "enum": ["REQUESTED", "UNDER_REVIEW", "APPROVED", "COMPLETED", "REJECTED"], "description": "Payout workflow status" },
+        "referenceCode": { "type": "string", "description": "Optional payout settlement reference" },
+        "rejectionReason": { "type": "string", "description": "Optional rejection reason" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" }
+      },
+      "required": ["vendorId", "vendorOwnerUid", "vendorName", "amountPkr", "bankAccountLabel", "status", "createdAt", "updatedAt"]
+    },
+    "Coupon": {
+      "title": "Coupon",
+      "description": "Platform or vendor discount coupon.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "description": "Uppercase coupon code" },
+        "description": { "type": "string", "description": "Coupon offer description" },
+        "discountType": { "type": "string", "enum": ["PERCENTAGE", "FIXED"], "description": "Discount mode" },
+        "discountValue": { "type": "number", "description": "Percentage or fixed PKR discount" },
+        "minPurchasePkr": { "type": "number", "description": "Minimum subtotal required" },
+        "maxDiscountPkr": { "type": "number", "description": "Maximum discount cap in PKR" },
+        "active": { "type": "boolean", "description": "Whether currently redeemable" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" }
+      },
+      "required": ["code", "description", "discountType", "discountValue", "minPurchasePkr", "maxDiscountPkr", "active", "createdAt", "updatedAt"]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Customer product review and star rating.",
+      "type": "object",
+      "properties": {
+        "productId": { "type": "string", "description": "Reviewed product ID" },
+        "customerId": { "type": "string", "description": "Reviewer UID" },
+        "customerName": { "type": "string", "description": "Reviewer display name" },
+        "rating": { "type": "integer", "description": "Rating from 1 to 5" },
+        "comment": { "type": "string", "description": "Review text" },
+        "visible": { "type": "boolean", "description": "Moderation visibility flag" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" }
+      },
+      "required": ["productId", "customerId", "customerName", "rating", "comment", "visible", "createdAt"]
+    },
+    "PlatformSetting": {
+      "title": "PlatformSetting",
+      "description": "Marketplace-wide financial and delivery configuration.",
+      "type": "object",
+      "properties": {
+        "storeName": { "type": "string", "description": "Platform brand name" },
+        "currencyCode": { "type": "string", "description": "Default currency code (PKR)" },
+        "currencySymbol": { "type": "string", "description": "Default currency symbol (Rs)" },
+        "defaultCommissionRate": { "type": "number", "description": "Default global commission rate percentage" },
+        "standardShippingPkr": { "type": "number", "description": "Standard per-vendor delivery fee in PKR" },
+        "expressShippingPkr": { "type": "number", "description": "Express per-vendor delivery fee in PKR" },
+        "codEnabled": { "type": "boolean", "description": "Cash on Delivery toggle" },
+        "jazzCashEnabled": { "type": "boolean", "description": "JazzCash integration toggle" },
+        "easypaisaEnabled": { "type": "boolean", "description": "Easypaisa integration toggle" },
+        "supportEmail": { "type": "string", "description": "Marketplace support email" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" }
+      },
+      "required": ["storeName", "currencyCode", "currencySymbol", "defaultCommissionRate", "standardShippingPkr", "expressShippingPkr", "codEnabled", "jazzCashEnabled", "easypaisaEnabled", "supportEmail", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable administrative action audit entry.",
+      "type": "object",
+      "properties": {
+        "adminUid": { "type": "string", "description": "Acting administrator UID" },
+        "adminEmail": { "type": "string", "description": "Acting administrator email" },
+        "action": { "type": "string", "description": "Action identifier" },
+        "targetResource": { "type": "string", "description": "Affected document path or ID" },
+        "summary": { "type": "string", "description": "Human-readable change summary" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" }
+      },
+      "required": ["adminUid", "adminEmail", "action", "targetResource", "summary", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Authorized marketplace administrators."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private authenticated user profiles with PII."
+    },
+    "/users/{userId}/addresses/{addressId}": {
+      "schema": { "$ref": "#/entities/Address" },
+      "description": "User-scoped delivery addresses."
+    },
+    "/users/{userId}/cartItems/{itemId}": {
+      "schema": { "$ref": "#/entities/CartItem" },
+      "description": "User-scoped multi-vendor shopping cart items."
+    },
+    "/users/{userId}/wishlistItems/{itemId}": {
+      "schema": { "$ref": "#/entities/WishlistItem" },
+      "description": "User-scoped saved wishlist items."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Marketplace shopping categories."
+    },
+    "/banners/{bannerId}": {
+      "schema": { "$ref": "#/entities/Banner" },
+      "description": "Homepage promotional banners."
+    },
+    "/vendors/{vendorId}": {
+      "schema": { "$ref": "#/entities/Vendor" },
+      "description": "Multi-vendor storefronts and seller applications."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Multi-vendor product catalog and inventory."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Parent multi-vendor customer orders."
+    },
+    "/vendorOrders/{vendorOrderId}": {
+      "schema": { "$ref": "#/entities/VendorOrder" },
+      "description": "Child vendor shipments split per vendor."
+    },
+    "/ledgerEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/LedgerEntry" },
+      "description": "Immutable financial ledger entries."
+    },
+    "/payoutRequests/{payoutId}": {
+      "schema": { "$ref": "#/entities/PayoutRequest" },
+      "description": "Vendor payout requests and settlement statuses."
+    },
+    "/coupons/{couponId}": {
+      "schema": { "$ref": "#/entities/Coupon" },
+      "description": "Promotional discount coupons."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/Review" },
+      "description": "Customer product reviews."
+    },
+    "/platformSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/PlatformSetting" },
+      "description": "Global platform configuration."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable admin audit logs."
+    }
+  }
+}

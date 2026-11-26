@@ -1,0 +1,1528 @@
+package com.example.data.remote
+
+import android.content.Context
+import com.example.R
+import com.example.data.model.Address
+import com.example.data.model.AuditLog
+import com.example.data.model.Banner
+import com.example.data.model.CartItem
+import com.example.data.model.Category
+import com.example.data.model.Coupon
+import com.example.data.model.LedgerEntry
+import com.example.data.model.Order
+import com.example.data.model.OrderStatus
+import com.example.data.model.PaymentMethod
+import com.example.data.model.PayoutRequest
+import com.example.data.model.PlatformSetting
+import com.example.data.model.Product
+import com.example.data.model.Review
+import com.example.data.model.UserProfile
+import com.example.data.model.Vendor
+import com.example.data.model.VendorOrder
+import com.example.data.model.WishlistItem
+import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+import java.util.UUID
+import kotlin.math.roundToInt
+
+class MarketplaceRepository(
+    private val db: FirebaseFirestore,
+    private val auth: FirebaseAuth = Firebase.auth
+) {
+    constructor(context: Context) : this(
+        FirebaseFirestore.getInstance(
+            context.applicationContext.getString(R.string.firestore_database_id)
+        )
+    )
+
+    companion object {
+        const val BOOTSTRAP_ADMIN_EMAIL = "hamzazahooryts@gmail.com"
+        const val SETTINGS_DOC_ID = "global_config"
+    }
+
+    private fun requireUserId(): String =
+        auth.currentUser?.uid
+            ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
+
+    private fun isBootstrapAdmin(user: FirebaseUser?): Boolean =
+        user != null &&
+            user.email.equals(BOOTSTRAP_ADMIN_EMAIL, ignoreCase = true) &&
+            user.isEmailVerified
+
+    private inline fun <reified T> observeQuery(
+        query: Query,
+        path: String,
+        expectedUid: String
+    ): Flow<List<T>> = flow {
+        emitAll(
+            query.snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        T::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val ex = firestoreError ?: (error as? Exception)
+                    if (ex != null && auth.currentUser?.uid == expectedUid) {
+                        handleFirestoreError(ex, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    // =========================================================================
+    // USER PROFILE & SESSION BOOTSTRAP
+    // =========================================================================
+
+    suspend fun ensureUserProfile(user: FirebaseUser): Result<UserProfile> {
+        val uid = user.uid
+        val path = "users/$uid"
+        return try {
+            val docRef = db.collection("users").document(uid)
+            val snap = docRef.get().await()
+            if (snap.exists()) {
+                val existing = snap.toObject(
+                    UserProfile::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ) ?: UserProfile(uid = uid, displayName = user.displayName ?: "Shopper", email = user.email ?: "")
+                Result.success(existing)
+            } else {
+                val initialRole = if (isBootstrapAdmin(user)) "ADMIN" else "CUSTOMER"
+                val displayName = (user.displayName?.takeIf { it.isNotBlank() } ?: "ShopSphere User").take(100)
+                val email = (user.email?.takeIf { it.isNotBlank() } ?: "$uid@shopsphere.pk").take(160)
+                val payload = mapOf<String, Any?>(
+                    "uid" to uid,
+                    "displayName" to displayName,
+                    "email" to email,
+                    "photoUrl" to user.photoUrl?.toString()?.take(500),
+                    "role" to initialRole,
+                    "accountStatus" to "ACTIVE",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null }
+                docRef.set(payload).await()
+                val created = docRef.get().await().toObject(
+                    UserProfile::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ) ?: UserProfile(uid = uid, displayName = displayName, email = email, role = initialRole)
+                Result.success(created)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeUserProfile(uid: String): Flow<UserProfile?> = flow {
+        val path = "users/$uid"
+        emitAll(
+            db.collection("users").document(uid).snapshots()
+                .map { snap ->
+                    if (snap.exists()) {
+                        snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    } else null
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val ex = firestoreError ?: (error as? Exception)
+                    if (ex != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(ex, OperationType.GET, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    suspend fun updateUserProfile(displayName: String, phone: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "users/$uid"
+        return try {
+            val cleanName = displayName.trim().take(100)
+            require(cleanName.isNotEmpty()) { "Name cannot be empty" }
+            val cleanPhone = phone.trim().take(30)
+            val updates = mutableMapOf<String, Any>(
+                "displayName" to cleanName,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (cleanPhone.isNotEmpty()) {
+                updates["phone"] = cleanPhone
+            }
+            db.collection("users").document(uid).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // =========================================================================
+    // MARKETPLACE PUBLIC CATALOG STREAMS (AUTHENTICATED)
+    // =========================================================================
+
+    fun observeCategories(uid: String): Flow<List<Category>> =
+        observeQuery<Category>(
+            query = db.collection("categories").whereEqualTo("active", true),
+            path = "categories",
+            expectedUid = uid
+        ).map { list -> list.sortedBy { it.sortOrder } }
+
+    fun observeBanners(uid: String): Flow<List<Banner>> =
+        observeQuery<Banner>(
+            query = db.collection("banners").whereEqualTo("active", true),
+            path = "banners",
+            expectedUid = uid
+        ).map { list -> list.sortedBy { it.sortOrder } }
+
+    fun observeApprovedVendors(uid: String): Flow<List<Vendor>> =
+        observeQuery<Vendor>(
+            query = db.collection("vendors").whereEqualTo("active", true),
+            path = "vendors",
+            expectedUid = uid
+        ).map { list -> list.sortedByDescending { it.rating } }
+
+    fun observeApprovedProducts(uid: String): Flow<List<Product>> =
+        observeQuery<Product>(
+            query = db.collection("products")
+                .whereEqualTo("active", true)
+                .whereEqualTo("moderationStatus", "APPROVED"),
+            path = "products",
+            expectedUid = uid
+        ).map { list -> list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) } }
+
+    fun observeActiveCoupons(uid: String): Flow<List<Coupon>> =
+        observeQuery<Coupon>(
+            query = db.collection("coupons").whereEqualTo("active", true),
+            path = "coupons",
+            expectedUid = uid
+        )
+
+    fun observePlatformSettings(uid: String): Flow<PlatformSetting> = flow {
+        val path = "platformSettings/$SETTINGS_DOC_ID"
+        emitAll(
+            db.collection("platformSettings").document(SETTINGS_DOC_ID).snapshots()
+                .map { snap ->
+                    if (snap.exists()) {
+                        snap.toObject(PlatformSetting::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            ?: PlatformSetting()
+                    } else PlatformSetting()
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val ex = firestoreError ?: (error as? Exception)
+                    if (ex != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(ex, OperationType.GET, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    fun observeProductReviews(productId: String, uid: String): Flow<List<Review>> =
+        observeQuery<Review>(
+            query = db.collection("reviews")
+                .whereEqualTo("productId", productId)
+                .whereEqualTo("visible", true),
+            path = "reviews",
+            expectedUid = uid
+        ).map { list -> list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) } }
+
+    // =========================================================================
+    // CUSTOMER SCOPED STREAMS & ACTIONS
+    // =========================================================================
+
+    fun observeAddresses(uid: String): Flow<List<Address>> =
+        observeQuery<Address>(
+            query = db.collection("users").document(uid).collection("addresses"),
+            path = "users/$uid/addresses",
+            expectedUid = uid
+        ).map { list -> list.sortedByDescending { it.defaultAddress } }
+
+    fun observeCart(uid: String): Flow<List<CartItem>> =
+        observeQuery<CartItem>(
+            query = db.collection("users").document(uid).collection("cartItems"),
+            path = "users/$uid/cartItems",
+            expectedUid = uid
+        ).map { list -> list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) } }
+
+    fun observeWishlist(uid: String): Flow<List<WishlistItem>> =
+        observeQuery<WishlistItem>(
+            query = db.collection("users").document(uid).collection("wishlistItems"),
+            path = "users/$uid/wishlistItems",
+            expectedUid = uid
+        ).map { list -> list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) } }
+
+    fun observeCustomerOrders(uid: String): Flow<List<Order>> =
+        observeQuery<Order>(
+            query = db.collection("orders").whereEqualTo("customerId", uid),
+            path = "orders",
+            expectedUid = uid
+        ).map { list -> list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) } }
+
+    fun observeCustomerVendorOrders(uid: String): Flow<List<VendorOrder>> =
+        observeQuery<VendorOrder>(
+            query = db.collection("vendorOrders").whereEqualTo("customerId", uid),
+            path = "vendorOrders",
+            expectedUid = uid
+        ).map { list -> list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) } }
+
+    suspend fun saveAddress(
+        label: String,
+        recipientName: String,
+        phone: String,
+        streetAddress: String,
+        city: String,
+        province: String,
+        postalCode: String,
+        makeDefault: Boolean
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required"))
+        val docId = "addr_${UUID.randomUUID().toString().take(8)}"
+        val path = "users/$uid/addresses/$docId"
+        return try {
+            require(label.trim().length in 1..40) { "Label is required" }
+            require(recipientName.trim().length in 1..100) { "Recipient name is required" }
+            require(phone.trim().length in 5..30) { "Valid phone number is required" }
+            require(streetAddress.trim().length in 3..240) { "Street address is required" }
+            val payload = mapOf<String, Any?>(
+                "label" to label.trim().take(40),
+                "recipientName" to recipientName.trim().take(100),
+                "phone" to phone.trim().take(30),
+                "streetAddress" to streetAddress.trim().take(240),
+                "city" to city.trim().take(80),
+                "province" to province.trim().take(80),
+                "postalCode" to postalCode.trim().takeIf { it.isNotEmpty() }?.take(20),
+                "defaultAddress" to makeDefault,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+            db.collection("users").document(uid).collection("addresses").document(docId).set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteAddress(addressId: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required"))
+        val path = "users/$uid/addresses/$addressId"
+        return try {
+            db.collection("users").document(uid).collection("addresses").document(addressId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addToCart(
+        product: Product,
+        selectedSize: String,
+        selectedColor: String,
+        quantity: Int = 1
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required"))
+        val safeKey = "${product.id}_${selectedSize}_${selectedColor}"
+            .replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+            .take(100)
+        val path = "users/$uid/cartItems/$safeKey"
+        return try {
+            require(product.stock >= quantity && quantity >= 1) { "Requested quantity exceeds available stock" }
+            val docRef = db.collection("users").document(uid).collection("cartItems").document(safeKey)
+            val snap = docRef.get().await()
+            if (snap.exists()) {
+                val currentQty = (snap.getLong("quantity") ?: 1L).toInt()
+                val nextQty = (currentQty + quantity).coerceAtMost(product.stock.toInt().coerceAtMost(99))
+                docRef.update(
+                    mapOf(
+                        "quantity" to nextQty,
+                        "selected" to true,
+                        "unitPricePkr" to product.pricePkr,
+                        "originalPricePkr" to maxOf(product.originalPricePkr, product.pricePkr),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                val payload = mapOf(
+                    "productId" to product.id,
+                    "vendorId" to product.vendorId,
+                    "vendorOwnerUid" to product.vendorOwnerUid,
+                    "vendorName" to product.vendorName.take(100),
+                    "productName" to product.name.take(160),
+                    "imageKey" to product.imageKey.take(500),
+                    "unitPricePkr" to product.pricePkr,
+                    "originalPricePkr" to maxOf(product.originalPricePkr, product.pricePkr),
+                    "quantity" to quantity.coerceIn(1, 99),
+                    "selectedSize" to selectedSize.take(30),
+                    "selectedColor" to selectedColor.take(40),
+                    "selected" to true,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.set(payload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateCartItemQuantity(itemId: String, newQuantity: Int): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required"))
+        val path = "users/$uid/cartItems/$itemId"
+        return try {
+            val docRef = db.collection("users").document(uid).collection("cartItems").document(itemId)
+            if (newQuantity <= 0) {
+                docRef.delete().await()
+            } else {
+                docRef.update(
+                    mapOf(
+                        "quantity" to newQuantity.coerceIn(1, 99),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleCartItemSelected(itemId: String, selected: Boolean): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required"))
+        val path = "users/$uid/cartItems/$itemId"
+        return try {
+            db.collection("users").document(uid).collection("cartItems").document(itemId)
+                .update(
+                    mapOf(
+                        "selected" to selected,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun removeCartItem(itemId: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required"))
+        val path = "users/$uid/cartItems/$itemId"
+        return try {
+            db.collection("users").document(uid).collection("cartItems").document(itemId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleWishlist(product: Product, currentlySaved: Boolean): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required"))
+        val path = "users/$uid/wishlistItems/${product.id}"
+        return try {
+            val docRef = db.collection("users").document(uid).collection("wishlistItems").document(product.id)
+            if (currentlySaved) {
+                docRef.delete().await()
+            } else {
+                val payload = mapOf(
+                    "productId" to product.id,
+                    "vendorId" to product.vendorId,
+                    "vendorName" to product.vendorName.take(100),
+                    "productName" to product.name.take(160),
+                    "imageKey" to product.imageKey.take(500),
+                    "pricePkr" to product.pricePkr,
+                    "originalPricePkr" to maxOf(product.originalPricePkr, product.pricePkr),
+                    "rating" to product.rating.coerceIn(0.0, 5.0),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+                docRef.set(payload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun submitReview(productId: String, rating: Int, comment: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required"))
+        val customerName = (auth.currentUser?.displayName?.takeIf { it.isNotBlank() } ?: "Verified Buyer").take(100)
+        val reviewId = "rev_${UUID.randomUUID().toString().take(8)}"
+        val path = "reviews/$reviewId"
+        return try {
+            val cleanComment = comment.trim().take(600)
+            require(cleanComment.length >= 2) { "Please write a brief review comment" }
+            val payload = mapOf(
+                "productId" to productId,
+                "customerId" to uid,
+                "customerName" to customerName,
+                "rating" to rating.coerceIn(1, 5),
+                "comment" to cleanComment,
+                "visible" to true,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("reviews").document(reviewId).set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // =========================================================================
+    // ATOMIC MULTI-VENDOR CHECKOUT ENGINE (PARENT + VENDOR SUB-ORDERS + LEDGER)
+    // =========================================================================
+
+    suspend fun placeMultiVendorOrder(
+        selectedItems: List<CartItem>,
+        address: Address,
+        paymentMethod: PaymentMethod,
+        expressDelivery: Boolean,
+        appliedCoupon: Coupon?,
+        settings: PlatformSetting
+    ): Result<String> {
+        val uid = requireUserId()
+        val customerName = (auth.currentUser?.displayName?.takeIf { it.isNotBlank() } ?: address.recipientName).take(100)
+        val orderId = "ord_${UUID.randomUUID().toString().take(10)}"
+        val orderNumber = "SS-${(100000..999999).random()}"
+        val path = "orders/$orderId"
+
+        return try {
+            require(selectedItems.isNotEmpty()) { "Select at least one cart item to checkout" }
+            val groupedByVendor = selectedItems.groupBy { it.vendorId }
+            val perVendorShipping = if (expressDelivery) settings.expressShippingPkr else settings.standardShippingPkr
+
+            db.runTransaction { tx ->
+                // 1. Read & verify live product stock + prices
+                val liveProducts = mutableMapOf<String, DocumentSnapshot>()
+                for (item in selectedItems) {
+                    val prodRef = db.collection("products").document(item.productId)
+                    val prodSnap = tx.get(prodRef)
+                    if (!prodSnap.exists()) {
+                        throw IllegalStateException("Product '${item.productName}' is no longer available.")
+                    }
+                    val active = prodSnap.getBoolean("active") ?: false
+                    val modStatus = prodSnap.getString("moderationStatus") ?: ""
+                    val liveStock = prodSnap.getLong("stock") ?: 0L
+                    if (!active || modStatus != "APPROVED") {
+                        throw IllegalStateException("'${item.productName}' is currently unavailable.")
+                    }
+                    if (liveStock < item.quantity) {
+                        throw IllegalStateException("Only $liveStock units left for '${item.productName}'.")
+                    }
+                    liveProducts[item.productId] = prodSnap
+                }
+
+                // 2. Read live vendor commission rates
+                val vendorRates = mutableMapOf<String, Double>()
+                for (vendorId in groupedByVendor.keys) {
+                    val vSnap = tx.get(db.collection("vendors").document(vendorId))
+                    val rate = vSnap.getDouble("commissionRate") ?: settings.defaultCommissionRate
+                    vendorRates[vendorId] = rate.coerceIn(0.0, 50.0)
+                }
+
+                // 3. Authoritative totals calculation
+                val subtotalByItem = selectedItems.associate { item ->
+                    val livePrice = liveProducts[item.productId]?.getDouble("pricePkr") ?: item.unitPricePkr
+                    item.id to (livePrice * item.quantity)
+                }
+                val itemSubtotal = subtotalByItem.values.sum()
+                val totalDiscount = appliedCoupon?.calculateDiscount(itemSubtotal) ?: 0.0
+                val totalShipping = perVendorShipping * groupedByVendor.size
+                val grandTotal = (itemSubtotal - totalDiscount + totalShipping).coerceAtLeast(0.0)
+                val paymentStatus = if (paymentMethod == PaymentMethod.COD) "PENDING_COD" else "PENDING_VERIFICATION"
+
+                // 4. Decrement live product stock atomically
+                val qtyByProduct = selectedItems.groupBy { it.productId }
+                    .mapValues { entry -> entry.value.sumOf { it.quantity } }
+                for ((productId, totalQty) in qtyByProduct) {
+                    val prodSnap = liveProducts.getValue(productId)
+                    val currentStock = prodSnap.getLong("stock") ?: 0L
+                    val updatedStock = (currentStock - totalQty).coerceAtLeast(0L)
+                    tx.update(
+                        db.collection("products").document(productId),
+                        mapOf(
+                            "stock" to updatedStock,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+                // 5. Create Parent Order
+                val firstItem = selectedItems.first()
+                val parentPayload = mapOf<String, Any?>(
+                    "orderNumber" to orderNumber,
+                    "customerId" to uid,
+                    "customerName" to customerName,
+                    "itemSubtotalPkr" to itemSubtotal,
+                    "discountTotalPkr" to totalDiscount,
+                    "shippingTotalPkr" to totalShipping,
+                    "grandTotalPkr" to grandTotal,
+                    "currency" to "PKR",
+                    "couponCode" to appliedCoupon?.code?.takeIf { it.isNotBlank() },
+                    "shippingLabel" to address.label.take(40),
+                    "shippingAddressLine" to address.formattedLine.take(260),
+                    "shippingCity" to address.city.take(80),
+                    "paymentMethod" to paymentMethod.name,
+                    "paymentStatus" to paymentStatus,
+                    "orderStatus" to OrderStatus.PENDING_CONFIRMATION.name,
+                    "vendorCount" to groupedByVendor.size,
+                    "itemCount" to selectedItems.sumOf { it.quantity }.toInt(),
+                    "primaryItemName" to firstItem.productName.take(160),
+                    "primaryItemImageKey" to firstItem.imageKey.take(500),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null }
+                tx.set(db.collection("orders").document(orderId), parentPayload)
+
+                // 6. Split into independent Child Vendor Orders + Immutable Ledger Entries
+                var vendorIdx = 0
+                for ((vendorId, vendorItems) in groupedByVendor) {
+                    vendorIdx += 1
+                    val vendorOrderId = "${orderId}_v$vendorIdx"
+                    val ledgerId = "led_${vendorOrderId}"
+                    val vSubtotal = vendorItems.sumOf { subtotalByItem[it.id] ?: it.lineTotalPkr }
+                    val vDiscount = if (itemSubtotal > 0.0) {
+                        ((vSubtotal / itemSubtotal) * totalDiscount).roundToInt().toDouble()
+                    } else 0.0
+                    val commissionable = (vSubtotal - vDiscount).coerceAtLeast(0.0)
+                    val rate = vendorRates[vendorId] ?: settings.defaultCommissionRate
+                    val commission = ((commissionable * rate) / 100.0).roundToInt().toDouble()
+                    val vendorNet = (commissionable - commission).coerceAtLeast(0.0)
+                    val lead = vendorItems.first()
+                    val summary = vendorItems.joinToString(", ") {
+                        "${it.quantity}x ${it.productName} (${it.selectedSize})"
+                    }.take(400)
+
+                    val childPayload = mapOf(
+                        "parentOrderId" to orderId,
+                        "orderNumber" to orderNumber,
+                        "customerId" to uid,
+                        "customerName" to customerName,
+                        "vendorId" to vendorId,
+                        "vendorOwnerUid" to lead.vendorOwnerUid,
+                        "vendorName" to lead.vendorName.take(80),
+                        "itemsSummary" to summary,
+                        "itemCount" to vendorItems.sumOf { it.quantity }.toInt(),
+                        "primaryItemName" to lead.productName.take(160),
+                        "primaryItemImageKey" to lead.imageKey.take(500),
+                        "subtotalPkr" to vSubtotal,
+                        "discountPkr" to vDiscount,
+                        "shippingFeePkr" to perVendorShipping,
+                        "commissionRate" to rate,
+                        "commissionPkr" to commission,
+                        "vendorNetPkr" to vendorNet,
+                        "fulfillmentStatus" to OrderStatus.PENDING_CONFIRMATION.name,
+                        "shippingCity" to address.city.take(80),
+                        "paymentMethod" to paymentMethod.name,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    tx.set(db.collection("vendorOrders").document(vendorOrderId), childPayload)
+
+                    val ledgerPayload = mapOf(
+                        "vendorId" to vendorId,
+                        "vendorOwnerUid" to lead.vendorOwnerUid,
+                        "parentOrderId" to orderId,
+                        "vendorOrderId" to vendorOrderId,
+                        "entryType" to "SALE_CREDIT",
+                        "grossAmountPkr" to commissionable,
+                        "commissionPkr" to commission,
+                        "netAmountPkr" to vendorNet,
+                        "note" to "Order $orderNumber (${lead.vendorName}) - ${rate.toInt()}% commission".take(240),
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                    tx.set(db.collection("ledgerEntries").document(ledgerId), ledgerPayload)
+                }
+
+                // 7. Remove purchased items from user cart
+                for (item in selectedItems) {
+                    tx.delete(db.collection("users").document(uid).collection("cartItems").document(item.id))
+                }
+            }.await()
+
+            Result.success(orderId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun cancelCustomerOrder(orderId: String, vendorOrderIds: List<String>): Result<Unit> {
+        val path = "orders/$orderId"
+        return try {
+            requireUserId()
+            val batch = db.batch()
+            batch.update(
+                db.collection("orders").document(orderId),
+                mapOf(
+                    "orderStatus" to OrderStatus.CANCELLED.name,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            vendorOrderIds.forEach { voId ->
+                batch.update(
+                    db.collection("vendorOrders").document(voId),
+                    mapOf(
+                        "fulfillmentStatus" to OrderStatus.CANCELLED.name,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun requestOrderReturn(orderId: String, vendorOrderIds: List<String>): Result<Unit> {
+        val path = "orders/$orderId"
+        return try {
+            requireUserId()
+            val batch = db.batch()
+            batch.update(
+                db.collection("orders").document(orderId),
+                mapOf(
+                    "orderStatus" to OrderStatus.RETURN_REQUESTED.name,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            vendorOrderIds.forEach { voId ->
+                batch.update(
+                    db.collection("vendorOrders").document(voId),
+                    mapOf(
+                        "fulfillmentStatus" to OrderStatus.RETURN_REQUESTED.name,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // =========================================================================
+    // VENDOR MODULE STREAMS & ACTIONS
+    // =========================================================================
+
+    fun observeMyVendors(uid: String): Flow<List<Vendor>> =
+        observeQuery<Vendor>(
+            query = db.collection("vendors").whereEqualTo("ownerUid", uid),
+            path = "vendors",
+            expectedUid = uid
+        )
+
+    fun observeVendorProducts(uid: String): Flow<List<Product>> =
+        observeQuery<Product>(
+            query = db.collection("products").whereEqualTo("vendorOwnerUid", uid),
+            path = "products",
+            expectedUid = uid
+        ).map { list -> list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) } }
+
+    fun observeVendorOrdersForSeller(uid: String): Flow<List<VendorOrder>> =
+        observeQuery<VendorOrder>(
+            query = db.collection("vendorOrders").whereEqualTo("vendorOwnerUid", uid),
+            path = "vendorOrders",
+            expectedUid = uid
+        ).map { list -> list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) } }
+
+    fun observeVendorLedger(uid: String): Flow<List<LedgerEntry>> =
+        observeQuery<LedgerEntry>(
+            query = db.collection("ledgerEntries").whereEqualTo("vendorOwnerUid", uid),
+            path = "ledgerEntries",
+            expectedUid = uid
+        ).map { list -> list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) } }
+
+    fun observeVendorPayouts(uid: String): Flow<List<PayoutRequest>> =
+        observeQuery<PayoutRequest>(
+            query = db.collection("payoutRequests").whereEqualTo("vendorOwnerUid", uid),
+            path = "payoutRequests",
+            expectedUid = uid
+        ).map { list -> list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) } }
+
+    suspend fun submitVendorApplication(
+        storeName: String,
+        description: String,
+        city: String,
+        province: String,
+        businessCategory: String
+    ): Result<Unit> {
+        val uid = requireUserId()
+        val ownerName = (auth.currentUser?.displayName?.takeIf { it.isNotBlank() } ?: "Seller").take(100)
+        val vendorId = "vend_${UUID.randomUUID().toString().take(8)}"
+        val path = "vendors/$vendorId"
+        return try {
+            val cleanStore = storeName.trim().take(80)
+            val cleanDesc = description.trim().take(600)
+            require(cleanStore.length >= 2) { "Store name must be at least 2 characters" }
+            require(cleanDesc.length >= 5) { "Store description must be at least 5 characters" }
+            val slug = cleanStore.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifEmpty { vendorId }
+            val payload = mapOf(
+                "ownerUid" to uid,
+                "ownerName" to ownerName,
+                "storeName" to cleanStore,
+                "slug" to slug.take(100),
+                "description" to cleanDesc,
+                "city" to city.trim().take(80),
+                "province" to province.trim().take(80),
+                "businessCategory" to businessCategory.trim().take(80),
+                "applicationStatus" to "SUBMITTED",
+                "active" to false,
+                "featured" to false,
+                "commissionRate" to 10.0,
+                "rating" to 5.0,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("vendors").document(vendorId).set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun createVendorProduct(
+        vendor: Vendor,
+        name: String,
+        brand: String,
+        description: String,
+        material: String,
+        categoryId: String,
+        categoryName: String,
+        sku: String,
+        imageKey: String,
+        pricePkr: Double,
+        originalPricePkr: Double,
+        stock: Int,
+        sizes: List<String>,
+        colors: List<String>,
+        asAdmin: Boolean
+    ): Result<Unit> {
+        val uid = requireUserId()
+        val productId = "prod_${UUID.randomUUID().toString().take(8)}"
+        val path = "products/$productId"
+        return try {
+            require(name.trim().length >= 2) { "Product title is too short" }
+            require(description.trim().length >= 5) { "Description must be at least 5 characters" }
+            require(pricePkr > 0.0) { "Price must be greater than Rs 0" }
+            val safeOriginal = maxOf(originalPricePkr, pricePkr)
+            val payload = mapOf(
+                "vendorId" to vendor.id,
+                "vendorOwnerUid" to if (asAdmin) vendor.ownerUid else uid,
+                "vendorName" to vendor.storeName.take(80),
+                "name" to name.trim().take(140),
+                "brand" to brand.trim().ifEmpty { vendor.storeName }.take(60),
+                "description" to description.trim().take(1200),
+                "material" to material.trim().ifEmpty { "Quality Crafted" }.take(120),
+                "categoryId" to categoryId,
+                "categoryName" to categoryName.take(60),
+                "sku" to sku.trim().ifEmpty { "SS-${(1000..9999).random()}" }.take(40),
+                "imageKey" to imageKey.ifBlank { "denim" }.take(500),
+                "pricePkr" to pricePkr,
+                "originalPricePkr" to safeOriginal,
+                "stock" to stock.coerceIn(0, 100000),
+                "incomingStock" to 0,
+                "sizes" to sizes.take(10),
+                "colors" to colors.take(10),
+                "rating" to 4.8,
+                "reviewCount" to 0,
+                "moderationStatus" to if (asAdmin) "APPROVED" else "PENDING",
+                "featured" to false,
+                "active" to true,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("products").document(productId).set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateProductInventoryAndPrice(
+        productId: String,
+        newPricePkr: Double,
+        newOriginalPricePkr: Double,
+        newStock: Int
+    ): Result<Unit> {
+        val path = "products/$productId"
+        return try {
+            requireUserId()
+            require(newPricePkr > 0.0) { "Price must be positive" }
+            db.collection("products").document(productId).update(
+                mapOf(
+                    "pricePkr" to newPricePkr,
+                    "originalPricePkr" to maxOf(newOriginalPricePkr, newPricePkr),
+                    "stock" to newStock.coerceIn(0, 100000),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateVendorOrderFulfillment(
+        vendorOrder: VendorOrder,
+        nextStatus: OrderStatus,
+        trackingNumber: String?
+    ): Result<Unit> {
+        val path = "vendorOrders/${vendorOrder.id}"
+        return try {
+            requireUserId()
+            val updates = mutableMapOf<String, Any>(
+                "fulfillmentStatus" to nextStatus.name,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (!trackingNumber.isNullOrBlank()) {
+                updates["trackingNumber"] = trackingNumber.trim().take(60)
+            }
+            db.collection("vendorOrders").document(vendorOrder.id).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun requestVendorPayout(
+        vendor: Vendor,
+        amountPkr: Double,
+        bankAccountLabel: String
+    ): Result<Unit> {
+        val uid = requireUserId()
+        val payoutId = "pay_${UUID.randomUUID().toString().take(8)}"
+        val path = "payoutRequests/$payoutId"
+        return try {
+            require(amountPkr >= 500.0) { "Minimum payout withdrawal is Rs 500" }
+            require(bankAccountLabel.trim().length >= 4) { "Enter a valid bank or wallet label" }
+            val payload = mapOf(
+                "vendorId" to vendor.id,
+                "vendorOwnerUid" to uid,
+                "vendorName" to vendor.storeName.take(80),
+                "amountPkr" to amountPkr,
+                "bankAccountLabel" to bankAccountLabel.trim().take(120),
+                "status" to "REQUESTED",
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("payoutRequests").document(payoutId).set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // =========================================================================
+    // ADMIN MODULE STREAMS, MODERATION & SEEDING
+    // =========================================================================
+
+    fun observeAllVendorsAdmin(uid: String): Flow<List<Vendor>> =
+        observeQuery<Vendor>(db.collection("vendors"), "vendors", uid)
+            .map { list -> list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) } }
+
+    fun observeAllProductsAdmin(uid: String): Flow<List<Product>> =
+        observeQuery<Product>(db.collection("products"), "products", uid)
+            .map { list -> list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) } }
+
+    fun observeAllOrdersAdmin(uid: String): Flow<List<Order>> =
+        observeQuery<Order>(db.collection("orders"), "orders", uid)
+            .map { list -> list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) } }
+
+    fun observeAllVendorOrdersAdmin(uid: String): Flow<List<VendorOrder>> =
+        observeQuery<VendorOrder>(db.collection("vendorOrders"), "vendorOrders", uid)
+            .map { list -> list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) } }
+
+    fun observeAllPayoutsAdmin(uid: String): Flow<List<PayoutRequest>> =
+        observeQuery<PayoutRequest>(db.collection("payoutRequests"), "payoutRequests", uid)
+            .map { list -> list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) } }
+
+    fun observeAuditLogsAdmin(uid: String): Flow<List<AuditLog>> =
+        observeQuery<AuditLog>(db.collection("auditLogs"), "auditLogs", uid)
+            .map { list -> list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) } }
+
+    private suspend fun writeAuditLog(action: String, target: String, summary: String) {
+        val user = auth.currentUser ?: return
+        val logId = "log_${UUID.randomUUID().toString().take(8)}"
+        val payload = mapOf(
+            "adminUid" to user.uid,
+            "adminEmail" to (user.email ?: "admin@shopsphere.pk").take(160),
+            "action" to action.take(80),
+            "targetResource" to target.take(160),
+            "summary" to summary.take(300),
+            "createdAt" to FieldValue.serverTimestamp()
+        )
+        db.collection("auditLogs").document(logId).set(payload).await()
+    }
+
+    suspend fun adminUpdateVendorStatus(
+        vendor: Vendor,
+        status: String,
+        active: Boolean,
+        commissionRate: Double,
+        rejectionReason: String? = null
+    ): Result<Unit> {
+        val path = "vendors/${vendor.id}"
+        return try {
+            requireUserId()
+            val updates = mutableMapOf<String, Any>(
+                "applicationStatus" to status,
+                "active" to active,
+                "commissionRate" to commissionRate.coerceIn(0.0, 50.0),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (!rejectionReason.isNullOrBlank()) {
+                updates["rejectionReason"] = rejectionReason.trim().take(300)
+            }
+            db.collection("vendors").document(vendor.id).update(updates).await()
+            writeAuditLog("VENDOR_$status", path, "${vendor.storeName} -> $status (${commissionRate.toInt()}% commission)")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminModerateProduct(
+        product: Product,
+        moderationStatus: String,
+        featured: Boolean
+    ): Result<Unit> {
+        val path = "products/${product.id}"
+        return try {
+            requireUserId()
+            db.collection("products").document(product.id).update(
+                mapOf(
+                    "moderationStatus" to moderationStatus,
+                    "featured" to featured,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            writeAuditLog("PRODUCT_$moderationStatus", path, "${product.name} moderated as $moderationStatus")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminSyncOrderStatus(order: Order, nextStatus: OrderStatus, paymentStatus: String): Result<Unit> {
+        val path = "orders/${order.id}"
+        return try {
+            requireUserId()
+            db.collection("orders").document(order.id).update(
+                mapOf(
+                    "orderStatus" to nextStatus.name,
+                    "paymentStatus" to paymentStatus,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            writeAuditLog("ORDER_UPDATE", path, "${order.orderNumber} -> ${nextStatus.label} ($paymentStatus)")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminProcessPayout(
+        payout: PayoutRequest,
+        nextStatus: String,
+        referenceCode: String?,
+        rejectionReason: String?
+    ): Result<Unit> {
+        val path = "payoutRequests/${payout.id}"
+        return try {
+            requireUserId()
+            val batch = db.batch()
+            val updates = mutableMapOf<String, Any>(
+                "status" to nextStatus,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (!referenceCode.isNullOrBlank()) updates["referenceCode"] = referenceCode.trim().take(60)
+            if (!rejectionReason.isNullOrBlank()) updates["rejectionReason"] = rejectionReason.trim().take(240)
+            batch.update(db.collection("payoutRequests").document(payout.id), updates)
+
+            if (nextStatus == "COMPLETED") {
+                val ledId = "led_pay_${payout.id}"
+                batch.set(
+                    db.collection("ledgerEntries").document(ledId),
+                    mapOf(
+                        "vendorId" to payout.vendorId,
+                        "vendorOwnerUid" to payout.vendorOwnerUid,
+                        "parentOrderId" to "",
+                        "vendorOrderId" to payout.id,
+                        "entryType" to "PAYOUT_DEBIT",
+                        "grossAmountPkr" to -payout.amountPkr,
+                        "commissionPkr" to 0.0,
+                        "netAmountPkr" to -payout.amountPkr,
+                        "note" to "Payout completed Ref: ${referenceCode ?: payout.id}".take(240),
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+            writeAuditLog("PAYOUT_$nextStatus", path, "${payout.vendorName} Rs ${payout.amountPkr.toInt()} -> $nextStatus")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminSavePlatformSettings(
+        defaultCommissionRate: Double,
+        standardShippingPkr: Double,
+        expressShippingPkr: Double,
+        codEnabled: Boolean,
+        jazzCashEnabled: Boolean,
+        easypaisaEnabled: Boolean
+    ): Result<Unit> {
+        val path = "platformSettings/$SETTINGS_DOC_ID"
+        return try {
+            requireUserId()
+            db.collection("platformSettings").document(SETTINGS_DOC_ID).set(
+                mapOf(
+                    "storeName" to "ShopSphere",
+                    "currencyCode" to "PKR",
+                    "currencySymbol" to "Rs",
+                    "defaultCommissionRate" to defaultCommissionRate.coerceIn(0.0, 50.0),
+                    "standardShippingPkr" to standardShippingPkr.coerceIn(0.0, 10000.0),
+                    "expressShippingPkr" to expressShippingPkr.coerceIn(0.0, 25000.0),
+                    "codEnabled" to codEnabled,
+                    "jazzCashEnabled" to jazzCashEnabled,
+                    "easypaisaEnabled" to easypaisaEnabled,
+                    "supportEmail" to "support@shopsphere.pk",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            writeAuditLog(
+                "SETTINGS_UPDATED",
+                path,
+                "Commission ${defaultCommissionRate.toInt()}%, Std Rs ${standardShippingPkr.toInt()}, Exp Rs ${expressShippingPkr.toInt()}"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun seedMarketplaceCatalog(): Result<Unit> {
+        val uid = requireUserId()
+        val ownerName = (auth.currentUser?.displayName?.takeIf { it.isNotBlank() } ?: "ShopSphere Partner").take(100)
+        return try {
+            val batch = db.batch()
+            val now = FieldValue.serverTimestamp()
+
+            // Platform Settings
+            batch.set(
+                db.collection("platformSettings").document(SETTINGS_DOC_ID),
+                mapOf(
+                    "storeName" to "ShopSphere",
+                    "currencyCode" to "PKR",
+                    "currencySymbol" to "Rs",
+                    "defaultCommissionRate" to 10.0,
+                    "standardShippingPkr" to 250.0,
+                    "expressShippingPkr" to 550.0,
+                    "codEnabled" to true,
+                    "jazzCashEnabled" to true,
+                    "easypaisaEnabled" to true,
+                    "supportEmail" to "support@shopsphere.pk",
+                    "updatedAt" to now
+                )
+            )
+
+            // Categories
+            val categories = listOf(
+                Triple("cat_fashion", "Apparel", Triple("fashion", "#DFF6F0", 1)),
+                Triple("cat_shoes", "Footwear", Triple("shoes", "#FFE9E2", 2)),
+                Triple("cat_watches", "Watches", Triple("watch", "#EAEBFF", 3)),
+                Triple("cat_bags", "Bags", Triple("bags", "#FEF3DC", 4)),
+                Triple("cat_electronics", "Tech", Triple("tech", "#E4F1FE", 5))
+            )
+            categories.forEach { (id, name, meta) ->
+                batch.set(
+                    db.collection("categories").document(id),
+                    mapOf(
+                        "name" to name,
+                        "slug" to name.lowercase(),
+                        "iconKey" to meta.first,
+                        "tintHex" to meta.second,
+                        "productCount" to 12,
+                        "active" to true,
+                        "sortOrder" to meta.third,
+                        "createdAt" to now,
+                        "updatedAt" to now
+                    )
+                )
+            }
+
+            // Promotional Banners
+            batch.set(
+                db.collection("banners").document("banner_summer"),
+                mapOf(
+                    "title" to "SUMMER SALE",
+                    "subtitle" to "Up to 50% Off Verified Pakistani Brands",
+                    "badgeText" to "End of Season",
+                    "ctaText" to "Shop Now",
+                    "promoCode" to "SHOP20",
+                    "imageKey" to "hero",
+                    "active" to true,
+                    "sortOrder" to 1,
+                    "createdAt" to now,
+                    "updatedAt" to now
+                )
+            )
+
+            // Coupons
+            batch.set(
+                db.collection("coupons").document("SHOP20"),
+                mapOf(
+                    "code" to "SHOP20",
+                    "description" to "Flat 20% OFF on orders above Rs 3,000 (up to Rs 2,500)",
+                    "discountType" to "PERCENTAGE",
+                    "discountValue" to 20.0,
+                    "minPurchasePkr" to 3000.0,
+                    "maxDiscountPkr" to 2500.0,
+                    "active" to true,
+                    "createdAt" to now,
+                    "updatedAt" to now
+                )
+            )
+            batch.set(
+                db.collection("coupons").document("WELCOME500"),
+                mapOf(
+                    "code" to "WELCOME500",
+                    "description" to "Flat Rs 500 OFF on orders above Rs 2,000",
+                    "discountType" to "FIXED",
+                    "discountValue" to 500.0,
+                    "minPurchasePkr" to 2000.0,
+                    "maxDiscountPkr" to 500.0,
+                    "active" to true,
+                    "createdAt" to now,
+                    "updatedAt" to now
+                )
+            )
+
+            // Approved Multi-Vendor Storefronts (first owned by signed-in admin so Seller Center works immediately!)
+            batch.set(
+                db.collection("vendors").document("vend_indus_atelier"),
+                mapOf(
+                    "ownerUid" to uid,
+                    "ownerName" to ownerName,
+                    "storeName" to "Indus Atelier",
+                    "slug" to "indus-atelier",
+                    "description" to "Lahore-based luxury streetwear and tailored outerwear crafted from premium Pakistani combed cotton.",
+                    "city" to "Lahore",
+                    "province" to "Punjab",
+                    "businessCategory" to "Apparel",
+                    "applicationStatus" to "APPROVED",
+                    "active" to true,
+                    "featured" to true,
+                    "commissionRate" to 10.0,
+                    "rating" to 4.9,
+                    "createdAt" to now,
+                    "updatedAt" to now
+                )
+            )
+            batch.set(
+                db.collection("vendors").document("vend_karachi_kicks"),
+                mapOf(
+                    "ownerUid" to "partner_karachi_kicks",
+                    "ownerName" to "Zainab Footwear Co.",
+                    "storeName" to "Karachi Kicks Lab",
+                    "slug" to "karachi-kicks-lab",
+                    "description" to "Performance sneakers and everyday athletic footwear shipped nationwide from Karachi.",
+                    "city" to "Karachi",
+                    "province" to "Sindh",
+                    "businessCategory" to "Footwear",
+                    "applicationStatus" to "APPROVED",
+                    "active" to true,
+                    "featured" to true,
+                    "commissionRate" to 12.0,
+                    "rating" to 4.8,
+                    "createdAt" to now,
+                    "updatedAt" to now
+                )
+            )
+            batch.set(
+                db.collection("vendors").document("vend_margalla_horology"),
+                mapOf(
+                    "ownerUid" to "partner_margalla_horology",
+                    "ownerName" to "Saad Timepieces",
+                    "storeName" to "Margalla Horology",
+                    "slug" to "margalla-horology",
+                    "description" to "Precision matte-black chronographs and leather dress watches curated in Islamabad.",
+                    "city" to "Islamabad",
+                    "province" to "ICT",
+                    "businessCategory" to "Watches",
+                    "applicationStatus" to "APPROVED",
+                    "active" to true,
+                    "featured" to true,
+                    "commissionRate" to 8.0,
+                    "rating" to 4.9,
+                    "createdAt" to now,
+                    "updatedAt" to now
+                )
+            )
+
+            // Curated Multi-Vendor Products
+            val seedProducts = listOf(
+                mapOf(
+                    "docId" to "prod_urban_denim",
+                    "vendorId" to "vend_indus_atelier",
+                    "vendorOwnerUid" to uid,
+                    "vendorName" to "Indus Atelier",
+                    "name" to "Urban Selvedge Denim Jacket",
+                    "brand" to "Indus Atelier",
+                    "description" to "Structured heavyweight indigo denim jacket with brushed copper hardware, twin chest pockets, and relaxed contemporary tailoring built for year-round layering.",
+                    "material" to "100% Premium Combed Pakistani Cotton (14oz)",
+                    "categoryId" to "cat_fashion",
+                    "categoryName" to "Apparel",
+                    "sku" to "IND-DNM-104",
+                    "imageKey" to "denim",
+                    "pricePkr" to 7500.0,
+                    "originalPricePkr" to 9800.0,
+                    "stock" to 32,
+                    "incomingStock" to 20,
+                    "sizes" to listOf("S", "M", "L", "XL"),
+                    "colors" to listOf("Deep Indigo", "Washed Slate", "Obsidian"),
+                    "rating" to 4.9,
+                    "reviewCount" to 48,
+                    "moderationStatus" to "APPROVED",
+                    "featured" to true,
+                    "active" to true
+                ),
+                mapOf(
+                    "docId" to "prod_aero_sneaker",
+                    "vendorId" to "vend_karachi_kicks",
+                    "vendorOwnerUid" to "partner_karachi_kicks",
+                    "vendorName" to "Karachi Kicks Lab",
+                    "name" to "AeroStride Runner Sneakers",
+                    "brand" to "Kicks Lab",
+                    "description" to "Ultra-light breathable knit running shoes with responsive dual-density midsole cushioning and terracotta traction pods engineered for city streets.",
+                    "material" to "Engineered Mesh + EVA Cloud Foam",
+                    "categoryId" to "cat_shoes",
+                    "categoryName" to "Footwear",
+                    "sku" to "KKL-SNK-209",
+                    "imageKey" to "sneaker",
+                    "pricePkr" to 8950.0,
+                    "originalPricePkr" to 11500.0,
+                    "stock" to 18,
+                    "incomingStock" to 45,
+                    "sizes" to listOf("40", "41", "42", "43", "44"),
+                    "colors" to listOf("Ivory Terracotta", "Graphite", "Sand"),
+                    "rating" to 4.8,
+                    "reviewCount" to 74,
+                    "moderationStatus" to "APPROVED",
+                    "featured" to true,
+                    "active" to true
+                ),
+                mapOf(
+                    "docId" to "prod_noir_chronograph",
+                    "vendorId" to "vend_margalla_horology",
+                    "vendorOwnerUid" to "partner_margalla_horology",
+                    "vendorName" to "Margalla Horology",
+                    "name" to "Obsidian Chrono Leather Watch",
+                    "brand" to "Margalla",
+                    "description" to "Matte-black 42mm stainless steel chronograph with sapphire mineral crystal, luminous indices, 5ATM water resistance, and hand-stitched espresso leather strap.",
+                    "material" to "316L Brushed Steel & Full-Grain Leather",
+                    "categoryId" to "cat_watches",
+                    "categoryName" to "Watches",
+                    "sku" to "MRG-WTC-305",
+                    "imageKey" to "watch",
+                    "pricePkr" to 12400.0,
+                    "originalPricePkr" to 15900.0,
+                    "stock" to 8,
+                    "incomingStock" to 15,
+                    "sizes" to listOf("40mm", "42mm"),
+                    "colors" to listOf("Matte Black", "Espresso Bronze"),
+                    "rating" to 4.9,
+                    "reviewCount" to 36,
+                    "moderationStatus" to "APPROVED",
+                    "featured" to true,
+                    "active" to true
+                ),
+                mapOf(
+                    "docId" to "prod_heritage_overshirt",
+                    "vendorId" to "vend_indus_atelier",
+                    "vendorOwnerUid" to uid,
+                    "vendorName" to "Indus Atelier",
+                    "name" to "Heritage Indigo Work Overshirt",
+                    "brand" to "Indus Atelier",
+                    "description" to "Minimalist smart-casual shacket tailored in breathable rinsed indigo twill with tonal stitching and reinforced cuff plackets.",
+                    "material" to "Organic Brushed Cotton Twill",
+                    "categoryId" to "cat_fashion",
+                    "categoryName" to "Apparel",
+                    "sku" to "IND-OVR-118",
+                    "imageKey" to "denim",
+                    "pricePkr" to 5200.0,
+                    "originalPricePkr" to 6800.0,
+                    "stock" to 24,
+                    "incomingStock" to 10,
+                    "sizes" to listOf("S", "M", "L", "XL"),
+                    "colors" to listOf("Midnight Indigo", "Stone"),
+                    "rating" to 4.7,
+                    "reviewCount" to 19,
+                    "moderationStatus" to "APPROVED",
+                    "featured" to false,
+                    "active" to true
+                ),
+                mapOf(
+                    "docId" to "prod_velocity_trainer",
+                    "vendorId" to "vend_karachi_kicks",
+                    "vendorOwnerUid" to "partner_karachi_kicks",
+                    "vendorName" to "Karachi Kicks Lab",
+                    "name" to "Velocity Street Trainer",
+                    "brand" to "Kicks Lab",
+                    "description" to "Sculpted lifestyle sneaker pairing tonal charcoal overlays with cushioned heel support for all-day comfort.",
+                    "material" to "Recycled Knit & Gum Rubber Outsole",
+                    "categoryId" to "cat_shoes",
+                    "categoryName" to "Footwear",
+                    "sku" to "KKL-TRN-221",
+                    "imageKey" to "sneaker",
+                    "pricePkr" to 6900.0,
+                    "originalPricePkr" to 8500.0,
+                    "stock" to 6,
+                    "incomingStock" to 30,
+                    "sizes" to listOf("40", "41", "42", "43"),
+                    "colors" to listOf("Alabaster", "Carbon"),
+                    "rating" to 4.6,
+                    "reviewCount" to 29,
+                    "moderationStatus" to "APPROVED",
+                    "featured" to false,
+                    "active" to true
+                ),
+                mapOf(
+                    "docId" to "prod_studio_edition_pack",
+                    "vendorId" to "vend_margalla_horology",
+                    "vendorOwnerUid" to "partner_margalla_horology",
+                    "vendorName" to "Margalla Horology",
+                    "name" to "Executive Collector Gift Set",
+                    "brand" to "Margalla",
+                    "description" to "Limited gift edition pairing our signature minimalist matte timepiece with a quick-release spare strap and travel pouch.",
+                    "material" to "Anodized Alloy & Pebbled Leather",
+                    "categoryId" to "cat_bags",
+                    "categoryName" to "Bags",
+                    "sku" to "MRG-GFT-401",
+                    "imageKey" to "hero",
+                    "pricePkr" to 14800.0,
+                    "originalPricePkr" to 18500.0,
+                    "stock" to 14,
+                    "incomingStock" to 12,
+                    "sizes" to listOf("One Size"),
+                    "colors" to listOf("Mint & Obsidian", "Sand & Gold"),
+                    "rating" to 5.0,
+                    "reviewCount" to 15,
+                    "moderationStatus" to "APPROVED",
+                    "featured" to true,
+                    "active" to true
+                )
+            )
+
+            seedProducts.forEach { raw ->
+                val docId = raw["docId"] as String
+                val data = raw.filterKeys { it != "docId" } + mapOf("createdAt" to now, "updatedAt" to now)
+                batch.set(db.collection("products").document(docId), data)
+            }
+
+            batch.commit().await()
+            writeAuditLog("SEED_MARKETPLACE", "marketplace", "Seeded 5 categories, 3 approved vendors, 6 products, 2 coupons")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "marketplace/seed")
+            Result.failure(e)
+        }
+    }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "ShopSphere",
+  "description": "Multi-vendor eCommerce marketplace with customer shopping, vendor storefront management, and admin operations",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

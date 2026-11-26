@@ -1,0 +1,1355 @@
+# SHOPSPHERE
+## Complete Multi-Vendor eCommerce Marketplace
+### Master Software Development & Implementation Prompt
+
+You are an expert software architect, senior Android engineer, Firebase backend engineer, React developer, UI/UX designer, security engineer, and eCommerce platform specialist.
+
+Your assignment is to build ShopSphere, a complete, production-oriented multi-vendor eCommerce marketplace inspired by Amazon and Daraz.
+
+This is not a basic shopping application or UI demonstration. Build a complete ecosystem with a native Android application, vendor management, administrator management, Firebase backend, order processing, commission calculation, inventory management, and payment integration architecture.
+
+Every major feature must be functional, connected to real data, validated, and tested.
+
+==================================================
+1. PROJECT IDENTITY
+==================================================
+
+Application name: ShopSphere
+
+Application type: Multi-vendor eCommerce marketplace.
+
+Primary market: Pakistan.
+
+Default currency: PKR (Rs).
+
+Default language: English.
+
+Architecture: Role-based Android application + separate web administration dashboard.
+
+Brand identity:
+- Premium and professional marketplace.
+- Modern shopping experience.
+- Original ShopSphere logo.
+- Consistent typography and iconography.
+- Clean, recognizable branding.
+- Light and dark themes.
+
+Create a reusable design system with primary, secondary, accent, background, surface, error, success, and warning colors.
+
+Do not use copied Amazon or Daraz branding.
+
+==================================================
+2. COMPLETE TECHNOLOGY STACK
+==================================================
+
+ANDROID:
+
+- Kotlin
+- Jetpack Compose
+- Material Design 3
+- Navigation Compose
+- MVVM
+- Clean Architecture
+- Hilt
+- Kotlin Coroutines
+- StateFlow
+- Room
+- DataStore
+- Retrofit where external HTTP APIs are required
+- Coil
+- WorkManager
+- Firebase Android SDK
+
+WEB ADMIN:
+
+- React
+- TypeScript
+- Vite
+- Tailwind CSS
+- Material UI or shadcn/ui
+- React Router
+- TanStack Query
+- Recharts
+- Firebase Web SDK
+
+BACKEND:
+
+- Firebase Authentication
+- Cloud Firestore
+- Firebase Storage
+- Cloud Functions for Firebase (TypeScript)
+- Firebase Cloud Messaging
+- Firebase App Check
+- Firebase Hosting
+- Firebase Emulator Suite
+
+DEVELOPMENT:
+
+- Git and GitHub
+- Gradle Kotlin DSL
+- JUnit
+- MockK
+- Compose UI Testing
+- Firebase Rules Unit Testing
+
+Use compatible stable dependency versions. Avoid deprecated packages and APIs.
+
+==================================================
+3. APPLICATION ROLES
+==================================================
+
+Implement three main user roles.
+
+A. CUSTOMER
+
+Customers can:
+- Register and authenticate.
+- Browse all marketplace products.
+- Search and filter products.
+- Shop from multiple vendors.
+- Manage shopping cart.
+- Manage wishlist.
+- Place orders.
+- Track deliveries.
+- Review products.
+- Receive notifications.
+- Manage addresses and profiles.
+
+B. VENDOR
+
+Vendors can:
+- Register as sellers.
+- Submit business information.
+- Upload store logo and banner.
+- Wait for administrator approval.
+- Manage their own stores.
+- Add, update, and remove products.
+- Upload product images.
+- Manage stock and variants.
+- Receive and process orders.
+- Update shipping status.
+- View sales reports.
+- View commissions.
+- View payable balances.
+- Request eligible payouts.
+- Manage store information.
+
+C. SUPER ADMIN / ADMIN
+
+Administrators can:
+- Access the management dashboard.
+- Approve or reject vendor applications.
+- Suspend vendors.
+- Manage customers.
+- Manage products.
+- Manage categories.
+- Manage orders.
+- Manage payments.
+- Configure commissions.
+- Manage payouts.
+- Handle disputes and returns.
+- Configure platform settings.
+- Manage banners and promotions.
+- View analytics and reports.
+- Manage administrator permissions.
+
+Implement role-based access control. All sensitive permissions must be verified by Firebase Security Rules and trusted backend functions, not merely by hiding UI elements.
+
+==================================================
+4. ANDROID APPLICATION
+==================================================
+
+Create one Android application called ShopSphere.
+
+After authentication, determine the user's authorized role and navigate to the appropriate interface.
+
+Do not trust role values supplied by the client. Verify roles using trusted Firebase claims or server-managed role records.
+
+CUSTOMER NAVIGATION:
+
+Bottom navigation:
+1. Home
+2. Categories
+3. Wishlist
+4. Cart
+5. Profile
+
+CUSTOMER HOME:
+
+Build a premium shopping home screen.
+
+Components:
+- Personalized greeting.
+- Location and delivery address.
+- Search bar.
+- Promotional carousel.
+- Category shortcuts.
+- Flash sales.
+- Trending products.
+- Recommended products.
+- Best sellers.
+- New arrivals.
+- Featured vendors.
+- Recently viewed products.
+- Special offers.
+
+All content must be loaded dynamically from Firestore.
+
+CATEGORY SYSTEM:
+
+Implement:
+- Main categories.
+- Subcategories.
+- Category images.
+- Product counts.
+- Dynamic category navigation.
+- Category-based product filtering.
+
+PRODUCT DISCOVERY:
+
+Search:
+- Product names.
+- Product descriptions.
+- Brands.
+- Categories.
+- Vendor stores.
+
+Filters:
+- Price range.
+- Category.
+- Brand.
+- Vendor.
+- Rating.
+- Availability.
+- Discounts.
+- Product variants.
+
+Sorting:
+- Price ascending.
+- Price descending.
+- Newest.
+- Popularity.
+- Highest rated.
+
+Implement pagination and debounced search.
+
+PRODUCT DETAILS:
+
+Display:
+- Product image gallery.
+- Product title.
+- Vendor store information.
+- Price.
+- Original price.
+- Discount.
+- Rating and reviews.
+- Description.
+- Specifications.
+- Available sizes.
+- Available colors.
+- Stock availability.
+- Estimated delivery.
+- Related products.
+
+Actions:
+- Add to cart.
+- Buy now.
+- Add to wishlist.
+- Visit vendor store.
+- Share product.
+
+Do not allow customers to purchase unavailable variants.
+
+VENDOR STORES:
+
+Every approved vendor must have a public storefront.
+
+Store page:
+- Store name.
+- Logo.
+- Banner.
+- Store description.
+- Rating.
+- Product catalog.
+- Categories.
+- Reviews.
+- Store policies.
+- Contact or support options.
+
+SHOPPING CART:
+
+Support multiple vendors in one cart.
+
+Display:
+- Products grouped by vendor.
+- Individual vendor subtotals.
+- Product quantities.
+- Selected variants.
+- Delivery estimates.
+- Remove item.
+- Update quantity.
+- Apply coupon.
+- Overall subtotal.
+- Delivery charges.
+- Discounts.
+- Final amount.
+
+Persist the cart locally and synchronize it with Firebase for authenticated users.
+
+CHECKOUT:
+
+Create a professional multistep checkout.
+
+Step 1: Confirm customer information.
+
+Step 2: Select or create a delivery address.
+
+Step 3: Select delivery method.
+
+Step 4: Select payment method.
+
+Step 5: Review order summary.
+
+Step 6: Place order.
+
+Support:
+- Cash on Delivery.
+- JazzCash integration.
+- Easypaisa integration.
+- Configurable online payment providers.
+
+Online payment integration must use actual provider APIs and secure server-side payment verification. Never mark a payment successful based only on the Android client response.
+
+For a multi-vendor order, calculate shipping and applicable fees independently for each vendor shipment.
+
+ORDER TRACKING:
+
+Customer order statuses:
+- Pending Payment.
+- Pending Confirmation.
+- Confirmed.
+- Processing.
+- Packed.
+- Shipped.
+- Out for Delivery.
+- Delivered.
+- Cancelled.
+- Return Requested.
+- Returned.
+- Refunded.
+
+Create a visual order tracking timeline.
+
+Allow customers to:
+- View order details.
+- View individual vendor shipments.
+- Cancel eligible orders.
+- Request returns.
+- View invoices.
+- Reorder products.
+- Contact support.
+
+WISHLIST:
+
+- Add products.
+- Remove products.
+- Move products to cart.
+- Synchronize with Firebase.
+- Persist across devices.
+
+PROFILE:
+
+- Profile picture.
+- Full name.
+- Email.
+- Phone.
+- Addresses.
+- Orders.
+- Wishlist.
+- Notifications.
+- Support.
+- Settings.
+- Logout.
+
+==================================================
+5. VENDOR APPLICATION MODULE
+==================================================
+
+Create a dedicated vendor experience within the Android application.
+
+VENDOR REGISTRATION:
+
+Collect:
+- Owner name.
+- Email.
+- Phone.
+- Store name.
+- Store description.
+- Business address.
+- City.
+- Province.
+- Business category.
+- Store logo.
+- Store banner.
+- Required business verification information.
+
+Application statuses:
+- Draft.
+- Submitted.
+- Under Review.
+- Approved.
+- Rejected.
+- Suspended.
+
+Do not grant selling permissions before approval.
+
+VENDOR DASHBOARD:
+
+Show:
+- Total sales.
+- Total orders.
+- Pending orders.
+- Processing orders.
+- Completed orders.
+- Total products.
+- Low-stock products.
+- Commission deductions.
+- Available balance.
+- Pending payout requests.
+- Recent sales chart.
+
+PRODUCT MANAGEMENT:
+
+Vendor can:
+- Add products.
+- Edit products.
+- Archive products.
+- Upload multiple images.
+- Set descriptions.
+- Configure prices.
+- Set discounts.
+- Select categories.
+- Configure sizes and colors.
+- Manage SKU.
+- Set inventory.
+- View product status.
+
+Every product must contain a vendorId.
+
+A vendor must never be able to access or modify another vendor's products.
+
+ORDER MANAGEMENT:
+
+Vendor can only view their own vendor orders.
+
+Allow:
+- Accept eligible orders.
+- Reject eligible orders.
+- Process orders.
+- Pack orders.
+- Add shipment tracking.
+- Mark shipped.
+- Confirm fulfillment.
+
+Vendor actions must be validated by backend functions and valid state transitions.
+
+SALES AND FINANCE:
+
+Display:
+- Gross sales.
+- Platform commission.
+- Refund deductions.
+- Net earnings.
+- Available balance.
+- Pending settlement.
+- Completed payouts.
+
+PAYMENT SETTLEMENT:
+
+Calculate vendor payable amounts from verified orders and fulfillment events.
+
+Implement a ledger-based financial system.
+
+Never calculate available balance by trusting a value supplied by the client.
+
+==================================================
+6. ADMINISTRATOR SYSTEM
+==================================================
+
+Build two administrator interfaces:
+
+A. Android administrator interface.
+
+B. Complete responsive React web dashboard.
+
+Both interfaces must communicate with the same Firebase backend and enforce identical authorization policies.
+
+WEB ADMIN SIDEBAR:
+
+- Overview.
+- Vendors.
+- Customers.
+- Products.
+- Categories.
+- Orders.
+- Payments.
+- Commissions.
+- Payouts.
+- Returns and Disputes.
+- Coupons.
+- Promotions.
+- Notifications.
+- Analytics.
+- Administrators.
+- Settings.
+
+ADMIN OVERVIEW:
+
+Display:
+- Total revenue.
+- Gross merchandise value.
+- Total orders.
+- Total customers.
+- Total vendors.
+- Pending vendor applications.
+- Active products.
+- Pending orders.
+- Refund totals.
+- Platform commission.
+- Vendor payable balance.
+
+Include:
+- Sales chart.
+- Order trends.
+- Top products.
+- Top vendors.
+- Recent orders.
+- Recent registrations.
+- Low-stock alerts.
+
+VENDOR APPROVAL:
+
+Admin can:
+- Review submitted applications.
+- Inspect business information.
+- Approve vendors.
+- Reject vendors with reasons.
+- Suspend accounts.
+- Reactivate accounts.
+
+PRODUCT MODERATION:
+
+Admin can:
+- View all products.
+- Search products.
+- Filter by vendor.
+- Review submitted products.
+- Approve or reject products.
+- Remove prohibited listings.
+- Feature selected products.
+- Manage product visibility.
+
+ORDER MANAGEMENT:
+
+Admin can:
+- View all parent orders.
+- View vendor sub-orders.
+- Search by order ID.
+- Filter by customer.
+- Filter by vendor.
+- Filter by status.
+- Inspect payment information.
+- Manage disputes and returns.
+- View order history.
+
+COMMISSION MANAGEMENT:
+
+Support:
+- Global platform commission.
+- Vendor-specific commission.
+- Category-specific commission.
+- Fixed commission.
+- Percentage commission.
+
+Every commission configuration must have effective dates and an audit history.
+
+PAYOUT MANAGEMENT:
+
+Admin can:
+- View payout requests.
+- Review vendor balances.
+- Approve eligible payouts.
+- Reject requests with reasons.
+- Record payout references.
+- Mark payouts completed only after verification.
+- Generate payout reports.
+
+COUPONS:
+
+Support:
+- Percentage discounts.
+- Fixed discounts.
+- Vendor-specific coupons.
+- Platform-wide coupons.
+- Minimum purchase.
+- Maximum discount.
+- Start date.
+- Expiry date.
+- Usage limits.
+- Per-customer usage limits.
+
+PROMOTIONS:
+
+Manage:
+- Homepage banners.
+- Flash sales.
+- Featured products.
+- Featured vendors.
+- Promotional campaigns.
+- Category promotions.
+
+PLATFORM SETTINGS:
+
+Manage:
+- Store branding.
+- Currency.
+- Delivery settings.
+- Commission defaults.
+- Payment providers.
+- Return policy.
+- Support contact details.
+- Notification templates.
+
+ADMIN AUDIT LOG:
+
+Record:
+- Administrator ID.
+- Action.
+- Target resource.
+- Previous value where appropriate.
+- Updated value.
+- Timestamp.
+- Request reference.
+
+==================================================
+7. MULTI-VENDOR ORDER ARCHITECTURE
+==================================================
+
+This is one of the most important requirements.
+
+A single customer order may contain products from several vendors.
+
+Implement a parent order and child vendor orders.
+
+Example:
+
+Customer purchases:
+
+Vendor A:
+- Product A1: Rs 2,000
+- Product A2: Rs 1,000
+
+Vendor B:
+- Product B1: Rs 3,000
+
+Parent order:
+- Subtotal: Rs 6,000
+- Discounts: Rs 300
+- Delivery: Rs 400
+- Final total: Rs 6,100
+
+Vendor A gets one child order.
+
+Vendor B gets another child order.
+
+Each vendor can manage their own shipment without changing the other vendor's shipment.
+
+Parent order status must be derived from the statuses of its child orders and relevant payment and fulfillment states.
+
+The customer sees the complete order.
+
+Each vendor sees only their assigned order items.
+
+The administrator sees the entire transaction.
+
+Use an atomic and idempotent order creation process with server-side inventory validation.
+
+Prevent:
+- Duplicate orders.
+- Negative inventory.
+- Overselling.
+- Incorrect pricing.
+- Unauthorized order modifications.
+- Duplicate commission entries.
+
+==================================================
+8. FINANCIAL AND COMMISSION SYSTEM
+==================================================
+
+Create a trustworthy financial ledger.
+
+For every order item calculate:
+
+- Gross item value.
+- Applied discounts.
+- Commissionable amount.
+- Platform commission.
+- Vendor net payable.
+- Tax or applicable charges.
+- Refund adjustments.
+
+Example:
+
+Product selling price: Rs 5,000.
+
+Platform commission: 10%.
+
+Platform commission: Rs 500.
+
+Vendor payable: Rs 4,500 before other applicable adjustments.
+
+Use configurable commission rates.
+
+Important financial rules:
+
+1. Never accept commission values from clients.
+2. Calculate financial values in trusted Cloud Functions.
+3. Store immutable financial transaction records.
+4. Support refunds and reversals through adjustment entries.
+5. Never delete completed financial ledger entries.
+6. Use idempotency keys for financial operations.
+7. Separate customer payment status from vendor payout status.
+8. Track COD collections and reconciliation separately.
+
+Payout statuses:
+- Requested.
+- Under Review.
+- Approved.
+- Processing.
+- Completed.
+- Rejected.
+
+Do not implement real money transfers without verified payment-provider and payout-provider integration.
+
+==================================================
+9. FIRESTORE DATABASE ARCHITECTURE
+==================================================
+
+Create the following collections.
+
+users/{uid}
+
+Fields:
+- uid
+- displayName
+- email
+- phone
+- photoUrl
+- role
+- accountStatus
+- createdAt
+- updatedAt
+
+vendors/{vendorId}
+
+Fields:
+- ownerUid
+- storeName
+- slug
+- description
+- logoUrl
+- bannerUrl
+- businessAddress
+- city
+- province
+- categoryIds
+- applicationStatus
+- isActive
+- rating
+- createdAt
+- approvedAt
+
+categories/{categoryId}
+
+Fields:
+- name
+- slug
+- description
+- imageUrl
+- parentId
+- isActive
+- sortOrder
+
+products/{productId}
+
+Fields:
+- vendorId
+- name
+- slug
+- description
+- categoryId
+- brand
+- images
+- sku
+- price
+- discountPrice
+- currency
+- stock
+- variants
+- rating
+- reviewCount
+- moderationStatus
+- isFeatured
+- isActive
+- createdAt
+- updatedAt
+
+orders/{orderId}
+
+Fields:
+- customerId
+- itemSubtotal
+- discountTotal
+- shippingTotal
+- taxTotal
+- grandTotal
+- currency
+- shippingAddress
+- paymentMethod
+- paymentStatus
+- orderStatus
+- createdAt
+- updatedAt
+
+orders/{orderId}/vendorOrders/{vendorOrderId}
+
+Fields:
+- vendorId
+- itemIds
+- subtotal
+- discount
+- shippingFee
+- commission
+- vendorNet
+- fulfillmentStatus
+- trackingNumber
+- createdAt
+- updatedAt
+
+users/{uid}/cartItems/{itemId}
+
+users/{uid}/wishlistItems/{itemId}
+
+users/{uid}/addresses/{addressId}
+
+reviews/{reviewId}
+
+coupons/{couponId}
+
+promotions/{promotionId}
+
+banners/{bannerId}
+
+payments/{paymentId}
+
+payoutRequests/{payoutId}
+
+vendors/{vendorId}/ledger/{entryId}
+
+notifications/{notificationId}
+
+supportTickets/{ticketId}
+
+auditLogs/{logId}
+
+platformSettings/{settingId}
+
+Implement proper indexes for:
+- Vendor product listings.
+- Category listings.
+- Customer order history.
+- Vendor order history.
+- Pending applications.
+- Payout requests.
+- Product search support.
+- Administrative reporting.
+
+Use separate collection documents for scalable records instead of putting unbounded lists inside a single Firestore document.
+
+Define exact data models and TypeScript interfaces shared conceptually between Android, web, and backend.
+
+==================================================
+10. FIREBASE CLOUD FUNCTIONS
+==================================================
+
+Implement backend functions in TypeScript.
+
+Required functions:
+
+AUTHENTICATION:
+- onUserCreated
+- assignAuthorizedRole
+- approveVendor
+- suspendVendor
+
+PRODUCTS:
+- createProduct
+- updateProduct
+- moderateProduct
+- updateInventory
+
+ORDERS:
+- createOrder
+- validateCart
+- calculateOrderTotals
+- splitVendorOrders
+- updateVendorOrderStatus
+- updateParentOrderStatus
+- cancelOrder
+- requestReturn
+
+FINANCIAL:
+- calculateCommission
+- createLedgerEntry
+- requestVendorPayout
+- approveVendorPayout
+- completeVendorPayout
+- processRefundAdjustment
+
+PROMOTIONS:
+- validateCoupon
+- applyPromotion
+
+NOTIFICATIONS:
+- sendOrderNotification
+- sendVendorNotification
+- sendAdminNotification
+- sendPromotionalNotification
+
+All callable functions must:
+- Verify authentication.
+- Verify authorization.
+- Validate inputs.
+- Validate resource ownership.
+- Handle errors.
+- Be idempotent where necessary.
+- Write audit records for sensitive operations.
+- Use server timestamps.
+
+Use Firestore transactions or batched writes where appropriate.
+
+For complex checkout operations, design for retry safety, transaction limits, and concurrency.
+
+==================================================
+11. SECURITY
+==================================================
+
+Implement production-oriented Firebase Security Rules.
+
+CUSTOMERS:
+- Read their own profile.
+- Update allowed profile fields.
+- Read their own orders.
+- Manage their own addresses, cart and wishlist.
+
+VENDORS:
+- Access their own vendor profile.
+- Manage their own products.
+- Access only their assigned vendor orders.
+- Read their own ledger entries.
+- Request eligible payouts.
+
+ADMINISTRATORS:
+- Access authorized administrative resources according to assigned permissions.
+
+PUBLIC USERS:
+- Read active and approved product listings.
+- Read active categories.
+- Read published banners.
+- Read public vendor storefront information.
+
+SECURITY REQUIREMENTS:
+
+- Protect private customer data.
+- Prevent unauthorized role modification.
+- Prevent vendors from changing commissions.
+- Prevent clients from modifying payment verification.
+- Prevent clients from creating ledger entries.
+- Prevent clients from approving vendors.
+- Restrict file upload types and sizes.
+- Validate document ownership.
+- Configure Firebase App Check.
+- Enable appropriate abuse protection.
+- Keep service account credentials server-side.
+
+Provide security rules and automated tests.
+
+==================================================
+12. NOTIFICATION SYSTEM
+==================================================
+
+Use Firebase Cloud Messaging.
+
+Customer notifications:
+- Order placed.
+- Payment confirmed.
+- Order shipped.
+- Out for delivery.
+- Delivered.
+- Cancellation.
+- Refund updates.
+- Promotional offers.
+
+Vendor notifications:
+- New order.
+- Order cancellation.
+- Product moderation.
+- Low stock.
+- Payout updates.
+- Vendor application decisions.
+
+Admin notifications:
+- New vendor application.
+- New order.
+- Payment failure.
+- Dispute.
+- Payout request.
+- Critical inventory or platform alerts.
+
+Include notification preferences and read/unread status.
+
+==================================================
+13. UI/UX DESIGN SYSTEM
+==================================================
+
+Create a unique premium ShopSphere identity.
+
+Visual requirements:
+- Modern Material 3 interface.
+- Professional product photography.
+- Clear visual hierarchy.
+- Consistent spacing.
+- Rounded cards.
+- Attractive promotional banners.
+- Smooth transitions.
+- Bottom navigation.
+- Search-first shopping experience.
+- Light and dark themes.
+- Accessible typography.
+- Responsive tablet layouts.
+
+Create reusable components:
+
+- ProductCard.
+- VendorCard.
+- CategoryCard.
+- SearchBar.
+- PriceDisplay.
+- DiscountBadge.
+- RatingComponent.
+- CartItem.
+- OrderCard.
+- StatusTimeline.
+- EmptyState.
+- LoadingSkeleton.
+- ErrorState.
+- ConfirmDialog.
+- AddressCard.
+- DashboardMetricCard.
+
+Do not use placeholder interactions. Every visible interactive control must have a real action.
+
+==================================================
+14. PROJECT DIRECTORY STRUCTURE
+==================================================
+
+Create a monorepo:
+
+ShopSphere/
+|
+|-- android/
+|   |-- app/
+|   |-- core/
+|   |-- feature/
+|   |-- data/
+|   |-- domain/
+|   |-- navigation/
+|   |-- build.gradle.kts
+|
+|-- admin-web/
+|   |-- src/
+|   |   |-- components/
+|   |   |-- layouts/
+|   |   |-- pages/
+|   |   |-- features/
+|   |   |-- hooks/
+|   |   |-- services/
+|   |   |-- models/
+|   |   |-- contexts/
+|   |   |-- utils/
+|   |   |-- routes/
+|   |-- package.json
+|
+|-- functions/
+|   |-- src/
+|   |   |-- auth/
+|   |   |-- vendors/
+|   |   |-- products/
+|   |   |-- orders/
+|   |   |-- payments/
+|   |   |-- commissions/
+|   |   |-- payouts/
+|   |   |-- notifications/
+|   |   |-- shared/
+|   |-- package.json
+|
+|-- firebase/
+|   |-- firestore.rules
+|   |-- firestore.indexes.json
+|   |-- storage.rules
+|
+|-- docs/
+|   |-- ARCHITECTURE.md
+|   |-- DATABASE.md
+|   |-- API.md
+|   |-- SECURITY.md
+|   |-- SETUP.md
+|
+|-- README.md
+|-- firebase.json
+|-- .gitignore
+
+Use feature-based modularization inside Android.
+
+Android features:
+- auth
+- customer
+- vendor
+- admin
+- home
+- catalog
+- product
+- cart
+- checkout
+- orders
+- wishlist
+- profile
+- notifications
+
+Do not place the entire project inside MainActivity or one enormous source file.
+
+==================================================
+15. TESTING AND QUALITY ASSURANCE
+==================================================
+
+ANDROID:
+- Unit tests.
+- ViewModel tests.
+- Repository tests.
+- Compose UI tests.
+- Navigation tests.
+- Cart calculations.
+- Checkout validation.
+- Offline behavior.
+
+BACKEND:
+- Cloud Function tests.
+- Authentication tests.
+- Authorization tests.
+- Inventory concurrency tests.
+- Order splitting tests.
+- Commission calculations.
+- Ledger integrity.
+- Duplicate request tests.
+
+WEB:
+- Component tests.
+- Authentication tests.
+- Role authorization tests.
+- Dashboard tests.
+- Product management tests.
+- Order management tests.
+
+END-TO-END:
+- Vendor registration and approval.
+- Product creation.
+- Customer checkout.
+- Multi-vendor order splitting.
+- Order fulfillment.
+- Commission calculation.
+- Payout request.
+- Admin payout processing.
+
+Test both successful and failed scenarios.
+
+==================================================
+16. IMPLEMENTATION ROADMAP
+==================================================
+
+Build in the following order.
+
+PHASE 1: PROJECT FOUNDATION
+- Create monorepo.
+- Configure Android Studio.
+- Configure Kotlin and Compose.
+- Configure React dashboard.
+- Configure Firebase project.
+- Establish design system.
+- Create architecture and navigation.
+
+PHASE 2: AUTHENTICATION
+- Customer registration.
+- Login.
+- Password recovery.
+- Vendor registration.
+- Role management.
+- Admin authentication.
+
+PHASE 3: MARKETPLACE
+- Categories.
+- Product catalog.
+- Product search.
+- Product details.
+- Vendor storefronts.
+- Product moderation.
+
+PHASE 4: CUSTOMER SHOPPING
+- Cart.
+- Wishlist.
+- Address management.
+- Checkout.
+- Coupons.
+- Order creation.
+
+PHASE 5: MULTI-VENDOR ORDERS
+- Parent orders.
+- Vendor sub-orders.
+- Inventory transactions.
+- Shipping calculations.
+- Order tracking.
+
+PHASE 6: VENDOR MANAGEMENT
+- Vendor dashboard.
+- Product management.
+- Order management.
+- Inventory.
+- Analytics.
+
+PHASE 7: ADMIN MANAGEMENT
+- Admin Android screens.
+- Admin web dashboard.
+- Vendor approval.
+- Customer management.
+- Product moderation.
+- Order management.
+- Platform settings.
+
+PHASE 8: FINANCIAL SYSTEM
+- Commission engine.
+- Financial ledger.
+- Payment integration.
+- COD reconciliation.
+- Payout requests.
+- Refund adjustments.
+
+PHASE 9: NOTIFICATIONS
+- FCM integration.
+- Order notifications.
+- Vendor notifications.
+- Admin alerts.
+
+PHASE 10: SECURITY AND TESTING
+- Firestore rules.
+- Storage rules.
+- App Check.
+- Function authorization.
+- Automated tests.
+- Performance optimization.
+
+PHASE 11: RELEASE
+- Android APK.
+- Android App Bundle.
+- Web dashboard deployment.
+- Firebase production configuration.
+- Documentation.
+- Release checklist.
+
+==================================================
+17. DEVELOPMENT EXECUTION INSTRUCTIONS
+==================================================
+
+Follow these rules throughout development.
+
+1. Inspect the existing environment before making changes.
+2. Create the complete architecture before writing large amounts of code.
+3. Work phase by phase.
+4. Generate real, compilable source files.
+5. Do not replace complex functionality with mock data.
+6. Use Firebase Emulator Suite for development and testing where possible.
+7. Connect all screens to their actual repositories.
+8. Implement loading, error, success and empty states.
+9. Validate all financial operations on the backend.
+10. Never expose privileged credentials.
+11. Do not use fake payment success.
+12. Do not claim a feature is complete before testing it.
+13. Maintain documentation as the project evolves.
+14. Run Android builds after each major Android milestone.
+15. Run web builds after each dashboard milestone.
+16. Fix compilation and runtime errors before moving forward.
+17. Keep source files modular and maintainable.
+18. Preserve existing working features when extending the project.
+
+If a required Firebase account configuration or third-party credential is unavailable, create the correct integration interface, document the required configuration, and clearly mark the integration as pending. Never fabricate credentials or claim an unconfigured integration is operational.
+
+==================================================
+18. FINAL DELIVERABLES
+==================================================
+
+Deliver a complete ShopSphere repository containing:
+
+1. Native Kotlin Android application.
+2. Customer shopping interface.
+3. Vendor management interface.
+4. Android administrator interface.
+5. Responsive web administrator dashboard.
+6. Firebase Authentication.
+7. Firestore database.
+8. Firebase Storage.
+9. Cloud Functions.
+10. Firestore Security Rules.
+11. Storage Security Rules.
+12. Product and category management.
+13. Vendor verification system.
+14. Multi-vendor checkout.
+15. Parent and child order processing.
+16. Inventory management.
+17. Commission engine.
+18. Financial ledger.
+19. Payment integration architecture.
+20. Payout management.
+21. Push notifications.
+22. Testing suite.
+23. Architecture documentation.
+24. Database documentation.
+25. Installation guide.
+26. Production deployment guide.
+27. Debug APK.
+28. Release AAB preparation.
+
+FINAL ACCEPTANCE CRITERIA:
+
+A customer must be able to register, discover products from multiple approved vendors, add products from different stores into one cart, check out, and track their order.
+
+Each vendor must be able to manage only their own products, stock, orders, sales, and eligible earnings.
+
+The administrator must be able to manage the entire marketplace through both Android and web interfaces.
+
+Changes made by administrators must synchronize with the customer and vendor applications through Firebase.
+
+All financial calculations, permissions, stock operations, and order creation must be validated securely on the backend.
+
+START DEVELOPMENT NOW.
+
+First inspect the development environment, create the repository structure, write the architecture documentation, and configure Firebase. Then execute the roadmap phase by phase.
+
+Do not stop after generating a visual prototype. Deliver working, tested functionality at every milestone.
