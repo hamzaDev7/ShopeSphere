@@ -596,5 +596,141 @@ test("Extended profile updates, avatar data URI, support tickets, and store buil
       updatedAt: pastDate(2000),
     })
   );
+
+  // Missing product/category feedback submission + cross-user denial
+  await assertSucceeds(
+    aliceDb.collection("users").doc(CUSTOMER_UID).collection("productRequests").doc("req_1").set({
+      userId: CUSTOMER_UID,
+      userName: "Alice Khan",
+      requestType: "BOTH",
+      missingCategory: "Kitchen Appliances",
+      missingProductName: "Air Fryer 5L",
+      preferredPriceRange: "Rs 5,000 - 15,000",
+      details: "Would love digital air fryers with local warranty.",
+      status: "SUBMITTED",
+      createdAt: pastDate(1500),
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(CUSTOMER_UID).collection("productRequests").doc("req_1").get()
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(CUSTOMER_UID).collection("productRequests").doc("req_1").update({
+      status: "ADDED",
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("users").doc(CUSTOMER_UID).collection("productRequests").doc("req_1").update({
+      status: "ADDED",
+    })
+  );
 });
+
+test("User notifications and honest reviews with received product photos enforce ownership and schema validation", async () => {
+  const aliceDb = testEnv.authenticatedContext(CUSTOMER_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(OTHER_UID, { email: "bob@example.com", email_verified: true }).firestore();
+  const ts = pastDate(5000);
+
+  // Seed an approved product so review creation can verify product existence
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("products").doc("prod_jacket").set({
+      vendorId: "vend_1",
+      vendorOwnerUid: VENDOR_UID,
+      vendorName: "Indus Apparel",
+      name: "Urban Denim Jacket",
+      brand: "Indus",
+      description: "Selvedge denim jacket",
+      material: "100% Cotton",
+      categoryId: "cat_fashion",
+      categoryName: "Apparel",
+      sku: "IND-001",
+      imageKey: "denim",
+      pricePkr: 7500,
+      originalPricePkr: 9500,
+      stock: 10,
+      incomingStock: 5,
+      sizes: ["M", "L"],
+      colors: ["Indigo"],
+      rating: 4.8,
+      reviewCount: 1,
+      moderationStatus: "APPROVED",
+      featured: true,
+      active: true,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  // Notifications: owner creates, marks read, deletes; another user is blocked
+  await assertSucceeds(
+    aliceDb.collection("users").doc(CUSTOMER_UID).collection("notifications").doc("notif_1").set({
+      userId: CUSTOMER_UID,
+      type: "ORDER",
+      title: "Order Confirmed",
+      message: "Your COD order SS-204101 is confirmed with Tracking ID TRK-PK-204101.",
+      read: false,
+      relatedId: "ord_204101",
+      createdAt: pastDate(2000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(CUSTOMER_UID).collection("notifications").doc("notif_1").update({
+      read: true,
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(CUSTOMER_UID).collection("notifications").doc("notif_1").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(CUSTOMER_UID).collection("notifications").doc("notif_2").set({
+      userId: CUSTOMER_UID,
+      type: "PROMO",
+      title: "Spoof",
+      message: "Unauthorized alert",
+      read: false,
+      createdAt: pastDate(1000),
+    })
+  );
+
+  // Honest review with attached received product photo
+  await assertSucceeds(
+    aliceDb.collection("reviews").doc("rev_photo_1").set({
+      productId: "prod_jacket",
+      productName: "Urban Denim Jacket",
+      customerId: CUSTOMER_UID,
+      customerName: "Alice Khan",
+      rating: 5,
+      comment: "Received exactly as shown! Stitching and denim weight feel premium.",
+      photoDataUri: "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/",
+      verifiedPurchase: true,
+      honestRatingTag: "Exactly as Pictured",
+      qualityScore: 5,
+      deliveryScore: 5,
+      visible: true,
+      createdAt: pastDate(1500),
+    })
+  );
+
+  // Another user cannot spoof customerId or delete Alice's review
+  await assertFails(
+    bobDb.collection("reviews").doc("rev_spoof").set({
+      productId: "prod_jacket",
+      customerId: CUSTOMER_UID,
+      customerName: "Fake Alice",
+      rating: 1,
+      comment: "Impersonated review",
+      visible: true,
+      createdAt: pastDate(1000),
+    })
+  );
+  await assertFails(bobDb.collection("reviews").doc("rev_photo_1").delete());
+  await assertSucceeds(
+    bobDb.collection("reviews")
+      .where("productId", "==", "prod_jacket")
+      .where("visible", "==", true)
+      .get()
+  );
+});
+
+
 

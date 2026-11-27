@@ -1,5 +1,7 @@
 package com.example.ui.customer
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -28,12 +30,14 @@ import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Phone
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,12 +47,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -64,6 +74,8 @@ import com.example.data.model.formatPkr
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.EmeraldDeep
 import com.example.ui.theme.ShopSphereThemeTokens
+import com.example.util.writeReceiptPdfToUri
+import kotlinx.coroutines.launch
 
 fun buildOrderReceiptFromOrder(
     order: Order,
@@ -113,6 +125,29 @@ fun OrderReceiptScreen(
 ) {
     val extended = ShopSphereThemeTokens.extended
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var exportingPdf by remember { mutableStateOf(false) }
+
+    val createPdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                exportingPdf = true
+                val res = writeReceiptPdfToUri(context, uri, receipt)
+                exportingPdf = false
+                res.fold(
+                    onSuccess = {
+                        onCopiedMessage("PDF receipt (${receipt.receiptNumber}.pdf) downloaded successfully!")
+                    },
+                    onFailure = { err ->
+                        onCopiedMessage(err.localizedMessage ?: "Failed to save PDF receipt")
+                    }
+                )
+            }
+        }
+    }
 
     fun copyText(label: String, value: String) {
         clipboard.setText(AnnotatedString(value))
@@ -546,6 +581,42 @@ fun OrderReceiptScreen(
                                 color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.ExtraBold
                             )
+                        }
+
+                        Spacer(Modifier.height(6.dp))
+                        Button(
+                            onClick = {
+                                val safeName = receipt.receiptNumber.replace(Regex("[^A-Za-z0-9_\\-]"), "_")
+                                createPdfLauncher.launch("ShopSphere_Receipt_${safeName}.pdf")
+                            },
+                            enabled = !exportingPdf,
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("receipt_download_pdf_button")
+                        ) {
+                            if (exportingPdf) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Generating PDF...", fontWeight = FontWeight.Bold)
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.PictureAsPdf,
+                                    contentDescription = "Download PDF Receipt",
+                                    modifier = Modifier.size(19.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Download Receipt as PDF", fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }

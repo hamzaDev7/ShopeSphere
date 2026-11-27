@@ -140,6 +140,34 @@ data class SupportTicket(
 
 @Keep
 @IgnoreExtraProperties
+data class ProductRequest(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val userName: String = "",
+    val requestType: String = "PRODUCT",
+    val missingCategory: String = "",
+    val missingProductName: String = "",
+    val preferredPriceRange: String = "",
+    val details: String = "",
+    val status: String = "SUBMITTED",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ShopNotification(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val type: String = "SYSTEM",
+    val title: String = "",
+    val message: String = "",
+    val read: Boolean = false,
+    val relatedId: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
 data class Address(
     @DocumentId val id: String = "",
     val label: String = "Home",
@@ -461,10 +489,16 @@ data class Coupon(
 data class Review(
     @DocumentId val id: String = "",
     val productId: String = "",
+    val productName: String = "",
     val customerId: String = "",
     val customerName: String = "",
     val rating: Long = 5L,
     val comment: String = "",
+    val photoDataUri: String = "",
+    val verifiedPurchase: Boolean = false,
+    val honestRatingTag: String = "",
+    val qualityScore: Long = 5L,
+    val deliveryScore: Long = 5L,
     val visible: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null
 )

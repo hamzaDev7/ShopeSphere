@@ -35,7 +35,10 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Policy
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Settings
@@ -250,10 +253,14 @@ fun ProfileScreen(
     addresses: List<Address>,
     orderCount: Int,
     wishlistCount: Int,
+    unreadNotificationCount: Int,
     activeCity: String,
     onQuickUploadPhoto: (String) -> Unit,
     onPhotoError: (String) -> Unit,
     onOpenOrders: () -> Unit,
+    onOpenTrackingHub: () -> Unit,
+    onOpenNotifications: () -> Unit,
+    onOpenMissingFeedback: () -> Unit,
     onOpenEditProfile: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenCollectedInfo: () -> Unit,
@@ -540,10 +547,38 @@ fun ProfileScreen(
                     Column {
                         ProfileMenuRow(
                             icon = Icons.Rounded.ReceiptLong,
-                            title = "My Orders & Parcel Tracking",
-                            subtitle = "$orderCount order(s) • Track multi-vendor deliveries",
+                            title = "My Orders & Receipts",
+                            subtitle = "$orderCount order(s) • Download PDF receipts & view history",
                             onClick = onOpenOrders,
                             testTag = "profile_open_orders"
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        ProfileMenuRow(
+                            icon = Icons.Rounded.LocalShipping,
+                            title = "Track Parcel by Tracking ID",
+                            subtitle = "Enter Tracking ID or Order No for live shipment status",
+                            onClick = onOpenTrackingHub,
+                            testTag = "profile_open_tracking_hub"
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        ProfileMenuRow(
+                            icon = Icons.Rounded.NotificationsActive,
+                            title = "Notifications & Alerts",
+                            subtitle = if (unreadNotificationCount > 0) {
+                                "$unreadNotificationCount unread alert(s) • Manage device notifications"
+                            } else {
+                                "Turn on order updates, deals & verified review alerts"
+                            },
+                            onClick = onOpenNotifications,
+                            testTag = "profile_open_notifications"
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        ProfileMenuRow(
+                            icon = Icons.Rounded.Lightbulb,
+                            title = "Suggest Missing Product / Category",
+                            subtitle = "Tell us what's missing to help improve ShopSphere",
+                            onClick = onOpenMissingFeedback,
+                            testTag = "profile_open_missing_feedback"
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         ProfileMenuRow(

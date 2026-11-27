@@ -79,13 +79,72 @@ suspend fun encodePickedImageToDataUri(
             decoded
         }
 
-        val out = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, jpegQuality, out)
+        var quality = jpegQuality
+        var dataUri: String
+        while (true) {
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+            val encoded = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+            dataUri = "data:image/jpeg;base64,$encoded"
+            if (dataUri.length <= 115000 || quality <= 36) break
+            quality -= 10
+        }
         scaled.recycle()
-        val encoded = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-        val dataUri = "data:image/jpeg;base64,$encoded"
         require(dataUri.length <= 115000) { "Selected image is too large; please choose another photo." }
         dataUri
+    }
+}
+
+@Composable
+fun ReviewPhotoImage(
+    photoDataUri: String,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop
+) {
+    val decodedBase64 by produceState<ImageBitmap?>(initialValue = null, key1 = photoDataUri) {
+        value = if (photoDataUri.startsWith("data:image/") && photoDataUri.contains(",")) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val raw = photoDataUri.substringAfter(",")
+                    val bytes = Base64.decode(raw, Base64.DEFAULT)
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                }.getOrNull()
+            }
+        } else {
+            null
+        }
+    }
+
+    when {
+        decodedBase64 != null -> {
+            Image(
+                bitmap = decodedBase64!!,
+                contentDescription = contentDescription,
+                contentScale = contentScale,
+                modifier = modifier
+            )
+        }
+        photoDataUri.startsWith("https://") || photoDataUri.startsWith("http://") -> {
+            AsyncImage(
+                model = photoDataUri,
+                contentDescription = contentDescription,
+                contentScale = contentScale,
+                modifier = modifier
+            )
+        }
+        else -> {
+            Box(
+                modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Photo",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
     }
 }
 

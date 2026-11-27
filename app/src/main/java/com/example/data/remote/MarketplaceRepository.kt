@@ -17,7 +17,9 @@ import com.example.data.model.PayoutRequest
 import com.example.data.model.PendingSignUpData
 import com.example.data.model.PlatformSetting
 import com.example.data.model.Product
+import com.example.data.model.ProductRequest
 import com.example.data.model.Review
+import com.example.data.model.ShopNotification
 import com.example.data.model.SupportTicket
 import com.example.data.model.UserProfile
 import com.example.data.model.Vendor
@@ -292,6 +294,70 @@ class MarketplaceRepository(
         }
     }
 
+    fun observeProductRequests(uid: String): Flow<List<ProductRequest>> =
+        observeQuery<ProductRequest>(
+            query = db.collection("users").document(uid).collection("productRequests"),
+            path = "users/$uid/productRequests",
+            expectedUid = uid
+        ).map { list -> list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) } }
+
+    suspend fun submitProductRequest(
+        requestType: String,
+        missingCategory: String,
+        missingProductName: String,
+        preferredPriceRange: String,
+        details: String
+    ): Result<Unit> {
+        val uid = requireUserId()
+        val userName = (auth.currentUser?.displayName?.takeIf { it.isNotBlank() } ?: "ShopSphere Shopper").take(100)
+        val requestId = "preq_${UUID.randomUUID().toString().take(8)}"
+        val path = "users/$uid/productRequests/$requestId"
+        return try {
+            val cleanType = requestType.takeIf { it in listOf("CATEGORY", "PRODUCT", "BOTH") } ?: "PRODUCT"
+            val cleanCat = missingCategory.trim().take(80)
+            val cleanProd = missingProductName.trim().take(140)
+            val cleanBudget = preferredPriceRange.trim().take(60)
+            val cleanDetails = details.trim().take(600)
+            require(cleanCat.isNotEmpty() || cleanProd.isNotEmpty()) {
+                "Please enter a missing category or product name"
+            }
+            val payload = mapOf<String, Any?>(
+                "userId" to uid,
+                "userName" to userName,
+                "requestType" to cleanType,
+                "missingCategory" to cleanCat.takeIf { it.isNotEmpty() },
+                "missingProductName" to cleanProd.takeIf { it.isNotEmpty() },
+                "preferredPriceRange" to cleanBudget.takeIf { it.isNotEmpty() },
+                "details" to cleanDetails.takeIf { it.isNotEmpty() },
+                "status" to "SUBMITTED",
+                "createdAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+            db.collection("users").document(uid).collection("productRequests").document(requestId)
+                .set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteProductRequest(requestId: String): Result<Unit> {
+        val uid = requireUserId()
+        val path = "users/$uid/productRequests/$requestId"
+        return try {
+            db.collection("users").document(uid).collection("productRequests").document(requestId)
+                .delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     // =========================================================================
     // MARKETPLACE PUBLIC CATALOG STREAMS (AUTHENTICATED)
     // =========================================================================
@@ -404,6 +470,98 @@ class MarketplaceRepository(
             path = "vendorOrders",
             expectedUid = uid
         ).map { list -> list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) } }
+
+    fun observeNotifications(uid: String): Flow<List<ShopNotification>> =
+        observeQuery<ShopNotification>(
+            query = db.collection("users").document(uid).collection("notifications"),
+            path = "users/$uid/notifications",
+            expectedUid = uid
+        ).map { list -> list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) } }
+
+    suspend fun createNotification(
+        type: String,
+        title: String,
+        message: String,
+        relatedId: String = ""
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required"))
+        val notifId = "ntf_${UUID.randomUUID().toString().take(8)}"
+        val path = "users/$uid/notifications/$notifId"
+        return try {
+            val safeType = if (type in listOf("ORDER", "PROMO", "REVIEW", "STORE", "SYSTEM")) type else "SYSTEM"
+            val payload = mapOf<String, Any?>(
+                "userId" to uid,
+                "type" to safeType,
+                "title" to title.trim().take(120).ifBlank { "ShopSphere Update" },
+                "message" to message.trim().take(500).ifBlank { "You have a new ShopSphere alert." },
+                "read" to false,
+                "relatedId" to relatedId.trim().takeIf { it.isNotEmpty() }?.take(128),
+                "createdAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+            db.collection("users").document(uid).collection("notifications").document(notifId).set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markNotificationRead(notificationId: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required"))
+        val path = "users/$uid/notifications/$notificationId"
+        return try {
+            db.collection("users").document(uid).collection("notifications").document(notificationId)
+                .update("read", true)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markAllNotificationsRead(notificationIds: List<String>): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required"))
+        val path = "users/$uid/notifications"
+        return try {
+            if (notificationIds.isEmpty()) return Result.success(Unit)
+            val batch = db.batch()
+            notificationIds.forEach { id ->
+                batch.update(
+                    db.collection("users").document(uid).collection("notifications").document(id),
+                    "read",
+                    true
+                )
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteNotification(notificationId: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required"))
+        val path = "users/$uid/notifications/$notificationId"
+        return try {
+            db.collection("users").document(uid).collection("notifications").document(notificationId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
 
     suspend fun saveAddress(
         label: String,
@@ -679,23 +837,40 @@ class MarketplaceRepository(
         }
     }
 
-    suspend fun submitReview(productId: String, rating: Int, comment: String): Result<Unit> {
+    suspend fun submitReview(
+        productId: String,
+        productName: String,
+        rating: Int,
+        comment: String,
+        photoDataUri: String = "",
+        verifiedPurchase: Boolean = false,
+        honestRatingTag: String = "",
+        qualityScore: Int = rating,
+        deliveryScore: Int = rating
+    ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required"))
         val customerName = (auth.currentUser?.displayName?.takeIf { it.isNotBlank() } ?: "Verified Buyer").take(100)
         val reviewId = "rev_${UUID.randomUUID().toString().take(8)}"
         val path = "reviews/$reviewId"
         return try {
             val cleanComment = comment.trim().take(600)
-            require(cleanComment.length >= 2) { "Please write a brief review comment" }
-            val payload = mapOf(
+            require(cleanComment.length >= 2) { "Please write a brief honest review comment" }
+            val safePhoto = photoDataUri.trim().takeIf { it.isNotEmpty() && it.length <= 120000 }
+            val payload = mapOf<String, Any?>(
                 "productId" to productId,
+                "productName" to productName.trim().takeIf { it.isNotEmpty() }?.take(160),
                 "customerId" to uid,
                 "customerName" to customerName,
                 "rating" to rating.coerceIn(1, 5),
                 "comment" to cleanComment,
+                "photoDataUri" to safePhoto,
+                "verifiedPurchase" to verifiedPurchase,
+                "honestRatingTag" to honestRatingTag.trim().takeIf { it.isNotEmpty() }?.take(60),
+                "qualityScore" to qualityScore.coerceIn(1, 5),
+                "deliveryScore" to deliveryScore.coerceIn(1, 5),
                 "visible" to true,
                 "createdAt" to FieldValue.serverTimestamp()
-            )
+            ).filterValues { it != null }
             db.collection("reviews").document(reviewId).set(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1458,13 +1633,18 @@ class MarketplaceRepository(
                 )
             )
 
-            // Categories
+            // Categories (10 diverse marketplace departments)
             val categories = listOf(
                 Triple("cat_fashion", "Apparel", Triple("fashion", "#DFF6F0", 1)),
                 Triple("cat_shoes", "Footwear", Triple("shoes", "#FFE9E2", 2)),
                 Triple("cat_watches", "Watches", Triple("watch", "#EAEBFF", 3)),
                 Triple("cat_bags", "Bags", Triple("bags", "#FEF3DC", 4)),
-                Triple("cat_electronics", "Tech", Triple("tech", "#E4F1FE", 5))
+                Triple("cat_electronics", "Electronics", Triple("tech", "#E4F1FE", 5)),
+                Triple("cat_beauty", "Beauty", Triple("beauty", "#FCE8F3", 6)),
+                Triple("cat_home", "Home", Triple("home", "#E8F5E9", 7)),
+                Triple("cat_fragrance", "Fragrances", Triple("fragrance", "#FFF3E0", 8)),
+                Triple("cat_sports", "Sports", Triple("sports", "#E0F2F1", 9)),
+                Triple("cat_eyewear", "Eyewear", Triple("eyewear", "#EDE7F6", 10))
             )
             categories.forEach { (id, name, meta) ->
                 batch.set(
@@ -1530,7 +1710,7 @@ class MarketplaceRepository(
                 )
             )
 
-            // Approved Multi-Vendor Storefronts (first owned by signed-in admin so Seller Center works immediately!)
+            // Approved Multi-Vendor Storefronts (6 verified Pakistani partner stores)
             batch.set(
                 db.collection("vendors").document("vend_indus_atelier"),
                 mapOf(
@@ -1578,7 +1758,7 @@ class MarketplaceRepository(
                     "ownerName" to "Saad Timepieces",
                     "storeName" to "Margalla Horology",
                     "slug" to "margalla-horology",
-                    "description" to "Precision matte-black chronographs and leather dress watches curated in Islamabad.",
+                    "description" to "Precision matte-black chronographs, polarized eyewear, and leather accessories curated in Islamabad.",
                     "city" to "Islamabad",
                     "province" to "ICT",
                     "businessCategory" to "Watches",
@@ -1591,8 +1771,68 @@ class MarketplaceRepository(
                     "updatedAt" to now
                 )
             )
+            batch.set(
+                db.collection("vendors").document("vend_lahore_tech_hub"),
+                mapOf(
+                    "ownerUid" to "partner_lahore_tech",
+                    "ownerName" to "Bilal Tech Studio",
+                    "storeName" to "Lahore Audio & Tech",
+                    "slug" to "lahore-audio-tech",
+                    "description" to "Studio-grade ANC headphones, wireless earbuds, and tactile mechanical keyboards with 1-year local warranty.",
+                    "city" to "Lahore",
+                    "province" to "Punjab",
+                    "businessCategory" to "Electronics",
+                    "applicationStatus" to "APPROVED",
+                    "active" to true,
+                    "featured" to true,
+                    "commissionRate" to 9.0,
+                    "rating" to 4.8,
+                    "createdAt" to now,
+                    "updatedAt" to now
+                )
+            )
+            batch.set(
+                db.collection("vendors").document("vend_hunza_botanicals"),
+                mapOf(
+                    "ownerUid" to "partner_hunza_botanicals",
+                    "ownerName" to "Amina Wellness Lab",
+                    "storeName" to "Hunza Botanicals",
+                    "slug" to "hunza-botanicals",
+                    "description" to "Cold-pressed northern botanical skincare serums, Himalayan clay masks, and small-batch oud fragrances.",
+                    "city" to "Islamabad",
+                    "province" to "ICT",
+                    "businessCategory" to "Beauty",
+                    "applicationStatus" to "APPROVED",
+                    "active" to true,
+                    "featured" to true,
+                    "commissionRate" to 11.0,
+                    "rating" to 4.9,
+                    "createdAt" to now,
+                    "updatedAt" to now
+                )
+            )
+            batch.set(
+                db.collection("vendors").document("vend_multan_craft_home"),
+                mapOf(
+                    "ownerUid" to "partner_multan_craft",
+                    "ownerName" to "Sialkot & Multan Artisans",
+                    "storeName" to "Multan Craft & Living",
+                    "slug" to "multan-craft-living",
+                    "description" to "Hand-glazed Multan ceramics, Sialkot full-grain leather bags, and eco-cork fitness essentials.",
+                    "city" to "Multan",
+                    "province" to "Punjab",
+                    "businessCategory" to "Home",
+                    "applicationStatus" to "APPROVED",
+                    "active" to true,
+                    "featured" to true,
+                    "commissionRate" to 10.0,
+                    "rating" to 4.8,
+                    "createdAt" to now,
+                    "updatedAt" to now
+                )
+            )
 
-            // Curated Multi-Vendor Products
+            // 19 Curated Multi-Vendor Products Across All 10 Categories
             val seedProducts = listOf(
                 mapOf(
                     "docId" to "prod_urban_denim",
@@ -1659,12 +1899,312 @@ class MarketplaceRepository(
                     "imageKey" to "watch",
                     "pricePkr" to 12400.0,
                     "originalPricePkr" to 15900.0,
-                    "stock" to 8,
+                    "stock" to 14,
                     "incomingStock" to 15,
                     "sizes" to listOf("40mm", "42mm"),
                     "colors" to listOf("Matte Black", "Espresso Bronze"),
                     "rating" to 4.9,
                     "reviewCount" to 36,
+                    "moderationStatus" to "APPROVED",
+                    "featured" to true,
+                    "active" to true
+                ),
+                mapOf(
+                    "docId" to "prod_anc_headphones",
+                    "vendorId" to "vend_lahore_tech_hub",
+                    "vendorOwnerUid" to "partner_lahore_tech",
+                    "vendorName" to "Lahore Audio & Tech",
+                    "name" to "Studio ANC Wireless Headphones",
+                    "brand" to "SoundCraft PK",
+                    "description" to "Hybrid 42dB active noise cancelling over-ear headphones with 55-hour battery life, plush memory-foam earcups, multipoint Bluetooth 5.3, and USB-C fast charging.",
+                    "material" to "Anodized Aluminum & Protein Leather",
+                    "categoryId" to "cat_electronics",
+                    "categoryName" to "Electronics",
+                    "sku" to "LAT-AUD-501",
+                    "imageKey" to "headphones",
+                    "pricePkr" to 11800.0,
+                    "originalPricePkr" to 14900.0,
+                    "stock" to 22,
+                    "incomingStock" to 30,
+                    "sizes" to listOf("Standard"),
+                    "colors" to listOf("Midnight Matte", "Warm Silver", "Forest Green"),
+                    "rating" to 4.9,
+                    "reviewCount" to 63,
+                    "moderationStatus" to "APPROVED",
+                    "featured" to true,
+                    "active" to true
+                ),
+                mapOf(
+                    "docId" to "prod_pulse_earbuds",
+                    "vendorId" to "vend_lahore_tech_hub",
+                    "vendorOwnerUid" to "partner_lahore_tech",
+                    "vendorName" to "Lahore Audio & Tech",
+                    "name" to "Pulse Pro True Wireless Earbuds",
+                    "brand" to "SoundCraft PK",
+                    "description" to "Pocket-sized IPX5 sweatproof wireless earbuds with dual-mic ENC crystal call clarity, 32-hour charging case, and low-latency gaming mode.",
+                    "material" to "Acoustic Polymer & Silicone Tips",
+                    "categoryId" to "cat_electronics",
+                    "categoryName" to "Electronics",
+                    "sku" to "LAT-EBD-514",
+                    "imageKey" to "earbuds",
+                    "pricePkr" to 4650.0,
+                    "originalPricePkr" to 5999.0,
+                    "stock" to 40,
+                    "incomingStock" to 50,
+                    "sizes" to listOf("Standard"),
+                    "colors" to listOf("Pearl White", "Obsidian"),
+                    "rating" to 4.7,
+                    "reviewCount" to 92,
+                    "moderationStatus" to "APPROVED",
+                    "featured" to true,
+                    "active" to true
+                ),
+                mapOf(
+                    "docId" to "prod_mech_keyboard",
+                    "vendorId" to "vend_lahore_tech_hub",
+                    "vendorOwnerUid" to "partner_lahore_tech",
+                    "vendorName" to "Lahore Audio & Tech",
+                    "name" to "MechLite 75% Wireless Keyboard",
+                    "brand" to "KeyForge",
+                    "description" to "Compact hot-swappable 75% mechanical keyboard with gasket mount, PBT double-shot keycaps, rotary aluminum volume knob, and tri-mode wireless connectivity.",
+                    "material" to "CNC Aluminum Frame & PBT Keycaps",
+                    "categoryId" to "cat_electronics",
+                    "categoryName" to "Electronics",
+                    "sku" to "LAT-KBD-528",
+                    "imageKey" to "keyboard",
+                    "pricePkr" to 9400.0,
+                    "originalPricePkr" to 11800.0,
+                    "stock" to 16,
+                    "incomingStock" to 20,
+                    "sizes" to listOf("75% Layout"),
+                    "colors" to listOf("Graphite Mint", "Retro Cream"),
+                    "rating" to 4.9,
+                    "reviewCount" to 41,
+                    "moderationStatus" to "APPROVED",
+                    "featured" to false,
+                    "active" to true
+                ),
+                mapOf(
+                    "docId" to "prod_hunza_glow_serum",
+                    "vendorId" to "vend_hunza_botanicals",
+                    "vendorOwnerUid" to "partner_hunza_botanicals",
+                    "vendorName" to "Hunza Botanicals",
+                    "name" to "Hunza Apricot & Vitamin C Serum",
+                    "brand" to "Hunza Botanicals",
+                    "description" to "Dermatologist-tested brightening facial serum combining cold-pressed Hunza apricot kernel oil with 15% stabilized Vitamin C and hyaluronic acid for luminous hydration.",
+                    "material" to "Cold-Pressed Botanical Extract (30ml Glass)",
+                    "categoryId" to "cat_beauty",
+                    "categoryName" to "Beauty",
+                    "sku" to "HNZ-SRM-601",
+                    "imageKey" to "serum",
+                    "pricePkr" to 2850.0,
+                    "originalPricePkr" to 3600.0,
+                    "stock" to 50,
+                    "incomingStock" to 60,
+                    "sizes" to listOf("30ml", "50ml"),
+                    "colors" to listOf("Golden Amber"),
+                    "rating" to 4.9,
+                    "reviewCount" to 112,
+                    "moderationStatus" to "APPROVED",
+                    "featured" to true,
+                    "active" to true
+                ),
+                mapOf(
+                    "docId" to "prod_rose_skincare_kit",
+                    "vendorId" to "vend_hunza_botanicals",
+                    "vendorOwnerUid" to "partner_hunza_botanicals",
+                    "vendorName" to "Hunza Botanicals",
+                    "name" to "Himalayan Rose Clay Ritual Kit",
+                    "brand" to "Hunza Botanicals",
+                    "description" to "Three-step detoxifying skincare box featuring pink Himalayan clay mask, organic rosewater toning mist, and gentle oat barrier moisturizer.",
+                    "material" to "100% Paraben-Free Natural Minerals",
+                    "categoryId" to "cat_beauty",
+                    "categoryName" to "Beauty",
+                    "sku" to "HNZ-KIT-612",
+                    "imageKey" to "skincare",
+                    "pricePkr" to 4200.0,
+                    "originalPricePkr" to 5400.0,
+                    "stock" to 28,
+                    "incomingStock" to 25,
+                    "sizes" to listOf("3-Piece Set"),
+                    "colors" to listOf("Rose Quartz"),
+                    "rating" to 4.8,
+                    "reviewCount" to 57,
+                    "moderationStatus" to "APPROVED",
+                    "featured" to false,
+                    "active" to true
+                ),
+                mapOf(
+                    "docId" to "prod_royal_oud_parfum",
+                    "vendorId" to "vend_hunza_botanicals",
+                    "vendorOwnerUid" to "partner_hunza_botanicals",
+                    "vendorName" to "Hunza Botanicals",
+                    "name" to "Royal Amber & Oud Eau de Parfum",
+                    "brand" to "Hunza Maison",
+                    "description" to "Long-lasting 12-hour luxury unisex extrait blending smoky agarwood, saffron, warm golden amber, and cedarwood notes in a weighted magnetic-cap flacon.",
+                    "material" to "Extrait de Parfum 100ml (25% Oil Concentration)",
+                    "categoryId" to "cat_fragrance",
+                    "categoryName" to "Fragrances",
+                    "sku" to "HNZ-OUD-701",
+                    "imageKey" to "oud",
+                    "pricePkr" to 6400.0,
+                    "originalPricePkr" to 8200.0,
+                    "stock" to 25,
+                    "incomingStock" to 30,
+                    "sizes" to listOf("50ml", "100ml"),
+                    "colors" to listOf("Amber Gold", "Velvet Noir"),
+                    "rating" to 5.0,
+                    "reviewCount" to 84,
+                    "moderationStatus" to "APPROVED",
+                    "featured" to true,
+                    "active" to true
+                ),
+                mapOf(
+                    "docId" to "prod_sialkot_leather_bag",
+                    "vendorId" to "vend_multan_craft_home",
+                    "vendorOwnerUid" to "partner_multan_craft",
+                    "vendorName" to "Multan Craft & Living",
+                    "name" to "Sialkot Full-Grain Laptop Messenger",
+                    "brand" to "Craft & Co.",
+                    "description" to "Hand-stitched vegetable-tanned Sialkot leather messenger fitting up to 16-inch laptops, with brass buckles, padded divider, and detachable shoulder strap.",
+                    "material" to "100% Full-Grain Saddle Leather & Brass",
+                    "categoryId" to "cat_bags",
+                    "categoryName" to "Bags",
+                    "sku" to "MCL-BAG-801",
+                    "imageKey" to "leather_bag",
+                    "pricePkr" to 10500.0,
+                    "originalPricePkr" to 13500.0,
+                    "stock" to 15,
+                    "incomingStock" to 20,
+                    "sizes" to listOf("14 inch", "16 inch"),
+                    "colors" to listOf("Cognac Tan", "Dark Espresso"),
+                    "rating" to 4.9,
+                    "reviewCount" to 47,
+                    "moderationStatus" to "APPROVED",
+                    "featured" to true,
+                    "active" to true
+                ),
+                mapOf(
+                    "docId" to "prod_multan_ceramic_lamp",
+                    "vendorId" to "vend_multan_craft_home",
+                    "vendorOwnerUid" to "partner_multan_craft",
+                    "vendorName" to "Multan Craft & Living",
+                    "name" to "Multan Blue-Glaze Ceramic Table Lamp",
+                    "brand" to "Multan Artisans",
+                    "description" to "Hand-painted Kashigari cobalt ceramic bedside lamp paired with a warm linen drum shade and dimmable LED warm-white bulb included.",
+                    "material" to "Hand-Glazed Stoneware & Natural Linen",
+                    "categoryId" to "cat_home",
+                    "categoryName" to "Home",
+                    "sku" to "MCL-LMP-814",
+                    "imageKey" to "lamp",
+                    "pricePkr" to 5800.0,
+                    "originalPricePkr" to 7200.0,
+                    "stock" to 19,
+                    "incomingStock" to 15,
+                    "sizes" to listOf("Medium 42cm"),
+                    "colors" to listOf("Cobalt Ivory", "Emerald Glaze"),
+                    "rating" to 4.8,
+                    "reviewCount" to 33,
+                    "moderationStatus" to "APPROVED",
+                    "featured" to false,
+                    "active" to true
+                ),
+                mapOf(
+                    "docId" to "prod_artisan_espresso_set",
+                    "vendorId" to "vend_multan_craft_home",
+                    "vendorOwnerUid" to "partner_multan_craft",
+                    "vendorName" to "Multan Craft & Living",
+                    "name" to "Artisan Pour-Over Coffee Carafe Set",
+                    "brand" to "Multan Artisans",
+                    "description" to "Borosilicate glass pour-over coffee brewer with walnut collar, reusable stainless mesh filter, and two matching double-wall tasting mugs.",
+                    "material" to "Borosilicate Glass & Oiled Walnut Wood",
+                    "categoryId" to "cat_home",
+                    "categoryName" to "Home",
+                    "sku" to "MCL-COF-829",
+                    "imageKey" to "coffee",
+                    "pricePkr" to 4950.0,
+                    "originalPricePkr" to 6200.0,
+                    "stock" to 26,
+                    "incomingStock" to 20,
+                    "sizes" to listOf("600ml Set"),
+                    "colors" to listOf("Walnut Clear", "Smoked Charcoal"),
+                    "rating" to 4.9,
+                    "reviewCount" to 38,
+                    "moderationStatus" to "APPROVED",
+                    "featured" to false,
+                    "active" to true
+                ),
+                mapOf(
+                    "docId" to "prod_progrip_fitness_mat",
+                    "vendorId" to "vend_multan_craft_home",
+                    "vendorOwnerUid" to "partner_multan_craft",
+                    "vendorName" to "Multan Craft & Living",
+                    "name" to "ProGrip Eco-Cork Yoga & Training Mat",
+                    "brand" to "ActivePK",
+                    "description" to "Extra-wide 6mm antimicrobial natural cork surface with high-density non-slip rubber base and cotton carry strap for studio yoga and home HIIT workouts.",
+                    "material" to "Natural Portuguese Cork & Tree Rubber",
+                    "categoryId" to "cat_sports",
+                    "categoryName" to "Sports",
+                    "sku" to "MCL-SPT-901",
+                    "imageKey" to "fitness",
+                    "pricePkr" to 3900.0,
+                    "originalPricePkr" to 4900.0,
+                    "stock" to 34,
+                    "incomingStock" to 40,
+                    "sizes" to listOf("183 x 66 cm"),
+                    "colors" to listOf("Natural Cork", "Charcoal Trim"),
+                    "rating" to 4.8,
+                    "reviewCount" to 45,
+                    "moderationStatus" to "APPROVED",
+                    "featured" to false,
+                    "active" to true
+                ),
+                mapOf(
+                    "docId" to "prod_carbon_sunglasses",
+                    "vendorId" to "vend_margalla_horology",
+                    "vendorOwnerUid" to "partner_margalla_horology",
+                    "vendorName" to "Margalla Horology",
+                    "name" to "Polarized Carbon Aviator Sunglasses",
+                    "brand" to "Margalla Optics",
+                    "description" to "Featherweight UV400 polarized TAC lens aviators with brushed titanium bridge, spring hinges, and hard microfiber travel case.",
+                    "material" to "Brushed Titanium Alloy & Polarized TAC",
+                    "categoryId" to "cat_eyewear",
+                    "categoryName" to "Eyewear",
+                    "sku" to "MRG-EYE-950",
+                    "imageKey" to "sunglasses",
+                    "pricePkr" to 3450.0,
+                    "originalPricePkr" to 4500.0,
+                    "stock" to 30,
+                    "incomingStock" to 25,
+                    "sizes" to listOf("58mm Standard"),
+                    "colors" to listOf("Matte Gunmetal", "Gold Green"),
+                    "rating" to 4.8,
+                    "reviewCount" to 52,
+                    "moderationStatus" to "APPROVED",
+                    "featured" to false,
+                    "active" to true
+                ),
+                mapOf(
+                    "docId" to "prod_linen_mandarin_kurta",
+                    "vendorId" to "vend_indus_atelier",
+                    "vendorOwnerUid" to uid,
+                    "vendorName" to "Indus Atelier",
+                    "name" to "Breathable Linen Mandarin Kurta",
+                    "brand" to "Indus Atelier",
+                    "description" to "Tailored summer-ready Egyptian cotton-linen blend kurta with clean concealed placket, crisp mandarin collar, and reinforced side pockets.",
+                    "material" to "70% Linen & 30% Long-Staple Cotton",
+                    "categoryId" to "cat_fashion",
+                    "categoryName" to "Apparel",
+                    "sku" to "IND-KRT-142",
+                    "imageKey" to "kurta",
+                    "pricePkr" to 4400.0,
+                    "originalPricePkr" to 5600.0,
+                    "stock" to 42,
+                    "incomingStock" to 30,
+                    "sizes" to listOf("S", "M", "L", "XL"),
+                    "colors" to listOf("Sage Mint", "Ivory Cream", "Charcoal"),
+                    "rating" to 4.9,
+                    "reviewCount" to 61,
                     "moderationStatus" to "APPROVED",
                     "featured" to true,
                     "active" to true
@@ -1709,12 +2249,37 @@ class MarketplaceRepository(
                     "imageKey" to "sneaker",
                     "pricePkr" to 6900.0,
                     "originalPricePkr" to 8500.0,
-                    "stock" to 6,
+                    "stock" to 16,
                     "incomingStock" to 30,
                     "sizes" to listOf("40", "41", "42", "43"),
                     "colors" to listOf("Alabaster", "Carbon"),
                     "rating" to 4.6,
                     "reviewCount" to 29,
+                    "moderationStatus" to "APPROVED",
+                    "featured" to false,
+                    "active" to true
+                ),
+                mapOf(
+                    "docId" to "prod_titanium_dive_watch",
+                    "vendorId" to "vend_margalla_horology",
+                    "vendorOwnerUid" to "partner_margalla_horology",
+                    "vendorName" to "Margalla Horology",
+                    "name" to "Margalla Titanium Dive Watch",
+                    "brand" to "Margalla",
+                    "description" to "10ATM water-resistant unidirectional ceramic bezel diver with Japanese quartz movement, anti-reflective glass, and quick-fit steel bracelet.",
+                    "material" to "Grade-2 Titanium & Ceramic Bezel",
+                    "categoryId" to "cat_watches",
+                    "categoryName" to "Watches",
+                    "sku" to "MRG-DIV-318",
+                    "imageKey" to "watch",
+                    "pricePkr" to 15900.0,
+                    "originalPricePkr" to 19500.0,
+                    "stock" to 11,
+                    "incomingStock" to 12,
+                    "sizes" to listOf("41mm", "43mm"),
+                    "colors" to listOf("Deep Emerald", "Ocean Navy"),
+                    "rating" to 4.9,
+                    "reviewCount" to 27,
                     "moderationStatus" to "APPROVED",
                     "featured" to false,
                     "active" to true
@@ -1753,7 +2318,7 @@ class MarketplaceRepository(
             }
 
             batch.commit().await()
-            writeAuditLog("SEED_MARKETPLACE", "marketplace", "Seeded 5 categories, 3 approved vendors, 6 products, 2 coupons")
+            writeAuditLog("SEED_MARKETPLACE", "marketplace", "Seeded 10 categories, 6 approved vendors, 19 products, 2 coupons")
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

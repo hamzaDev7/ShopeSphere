@@ -19,6 +19,7 @@ class ThemePreferences(private val context: Context) {
     private val activeCityKey = stringPreferencesKey("active_delivery_city")
     private val orderAlertsKey = booleanPreferencesKey("order_notifications_enabled")
     private val promoAlertsKey = booleanPreferencesKey("promo_alerts_enabled")
+    private val reviewAlertsKey = booleanPreferencesKey("review_alerts_enabled")
 
     val darkModeFlow: Flow<Boolean> = context.shopPreferencesDataStore.data.map { prefs ->
         prefs[darkModeKey] ?: false
@@ -34,6 +35,10 @@ class ThemePreferences(private val context: Context) {
 
     val promoAlertsFlow: Flow<Boolean> = context.shopPreferencesDataStore.data.map { prefs ->
         prefs[promoAlertsKey] ?: true
+    }
+
+    val reviewAlertsFlow: Flow<Boolean> = context.shopPreferencesDataStore.data.map { prefs ->
+        prefs[reviewAlertsKey] ?: true
     }
 
     suspend fun setDarkMode(enabled: Boolean) {
@@ -57,6 +62,12 @@ class ThemePreferences(private val context: Context) {
     suspend fun setPromoAlerts(enabled: Boolean) {
         context.shopPreferencesDataStore.edit { prefs ->
             prefs[promoAlertsKey] = enabled
+        }
+    }
+
+    suspend fun setReviewAlerts(enabled: Boolean) {
+        context.shopPreferencesDataStore.edit { prefs ->
+            prefs[reviewAlertsKey] = enabled
         }
     }
 }

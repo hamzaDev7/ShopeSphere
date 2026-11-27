@@ -89,6 +89,28 @@ service cloud.firestore {
         isValidTimestamp(data.updatedAt);
     }
 
+    function isValidProductRequest(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 100 &&
+        data.requestType in ['CATEGORY', 'PRODUCT', 'BOTH'] &&
+        (!('missingCategory' in data) || (data.missingCategory is string && data.missingCategory.size() <= 80)) &&
+        (!('missingProductName' in data) || (data.missingProductName is string && data.missingProductName.size() <= 140)) &&
+        (!('preferredPriceRange' in data) || (data.preferredPriceRange is string && data.preferredPriceRange.size() <= 60)) &&
+        (!('details' in data) || (data.details is string && data.details.size() <= 600)) &&
+        data.status in ['SUBMITTED', 'UNDER_REVIEW', 'ADDED'] &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidNotification(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.type in ['ORDER', 'PROMO', 'REVIEW', 'STORE', 'SYSTEM'] &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+        data.message is string && data.message.size() >= 2 && data.message.size() <= 500 &&
+        data.read is bool &&
+        (!('relatedId' in data) || (data.relatedId is string && data.relatedId.size() <= 128)) &&
+        isValidTimestamp(data.createdAt);
+    }
+
     function isValidAddress(data) {
       return data.label is string && data.label.size() >= 1 && data.label.size() <= 40 &&
         data.recipientName is string && data.recipientName.size() >= 1 && data.recipientName.size() <= 100 &&
@@ -314,6 +336,12 @@ service cloud.firestore {
         data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
         data.rating is int && data.rating >= 1 && data.rating <= 5 &&
         data.comment is string && data.comment.size() >= 2 && data.comment.size() <= 600 &&
+        (!('productName' in data) || (data.productName is string && data.productName.size() <= 160)) &&
+        (!('photoDataUri' in data) || (data.photoDataUri is string && data.photoDataUri.size() <= 120000)) &&
+        (!('verifiedPurchase' in data) || (data.verifiedPurchase is bool)) &&
+        (!('honestRatingTag' in data) || (data.honestRatingTag is string && data.honestRatingTag.size() <= 60)) &&
+        (!('qualityScore' in data) || (data.qualityScore is int && data.qualityScore >= 1 && data.qualityScore <= 5)) &&
+        (!('deliveryScore' in data) || (data.deliveryScore is int && data.deliveryScore >= 1 && data.deliveryScore <= 5)) &&
         data.visible is bool &&
         isValidTimestamp(data.createdAt);
     }
@@ -449,6 +477,41 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminReply', 'updatedAt']);
         allow delete: if isAdmin() && isValidId(userId) && isValidId(ticketId);
+      }
+
+      // User-scoped missing product / category suggestions to improve the store
+      match /productRequests/{requestId} {
+        allow get: if isValidId(userId) && isValidId(requestId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create: if isOwner(userId) && isValidId(requestId) &&
+          incoming().userId == request.auth.uid &&
+          incoming().status == 'SUBMITTED' &&
+          incoming().keys().hasAll(['userId', 'userName', 'requestType', 'status', 'createdAt']) &&
+          incoming().keys().hasOnly(['userId', 'userName', 'requestType', 'missingCategory', 'missingProductName', 'preferredPriceRange', 'details', 'status', 'createdAt']) &&
+          isValidProductRequest(incoming());
+        allow update: if isAdmin() && isValidId(userId) && isValidId(requestId) &&
+          isValidProductRequest(incoming()) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+        allow delete: if (isOwner(userId) || isAdmin()) && isValidId(userId) && isValidId(requestId);
+      }
+
+      // User-scoped notification inbox (order updates, deals, honest review alerts)
+      match /notifications/{notificationId} {
+        allow get: if isValidId(userId) && isValidId(notificationId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create: if (isOwner(userId) || isAdmin()) && isValidId(userId) && isValidId(notificationId) &&
+          incoming().userId == userId &&
+          incoming().keys().hasAll(['userId', 'type', 'title', 'message', 'read', 'createdAt']) &&
+          incoming().keys().hasOnly(['userId', 'type', 'title', 'message', 'read', 'relatedId', 'createdAt']) &&
+          isValidNotification(incoming());
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(notificationId) &&
+          isValidNotification(incoming()) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+        allow delete: if (isOwner(userId) || isAdmin()) && isValidId(userId) && isValidId(notificationId);
       }
     }
 
@@ -722,7 +785,7 @@ service cloud.firestore {
         incoming().customerId == request.auth.uid &&
         incoming().visible == true &&
         incoming().keys().hasAll(['productId', 'customerId', 'customerName', 'rating', 'comment', 'visible', 'createdAt']) &&
-        incoming().keys().hasOnly(['productId', 'customerId', 'customerName', 'rating', 'comment', 'visible', 'createdAt']) &&
+        incoming().keys().hasOnly(['productId', 'productName', 'customerId', 'customerName', 'rating', 'comment', 'photoDataUri', 'verifiedPurchase', 'honestRatingTag', 'qualityScore', 'deliveryScore', 'visible', 'createdAt']) &&
         isValidReview(incoming()) &&
         exists(/databases/$(database)/documents/products/$(incoming().productId));
 

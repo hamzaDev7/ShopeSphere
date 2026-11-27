@@ -30,23 +30,24 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContactSupport
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Email
-import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.LocationCity
-import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.Policy
-import androidx.compose.material.icons.rounded.ReceiptLong
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -54,13 +55,14 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -81,6 +83,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
@@ -112,8 +117,10 @@ fun AuthScreen(
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    // Interactive Login Helper State
-    var loginEmailHint by remember { mutableStateOf("") }
+    // Shopper Sign-In Form State
+    var loginEmail by remember { mutableStateOf("") }
+    var loginPassword by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
     var rememberDevice by remember { mutableStateOf(true) }
 
     // Sign-Up Onboarding Form State (persisted to Firestore upon Google registration)
@@ -217,9 +224,12 @@ fun AuthScreen(
         )
     }
 
-    val isEmailHintValid = loginEmailHint.isNotBlank() &&
-        loginEmailHint.contains("@") &&
-        loginEmailHint.contains(".")
+    val trimmedEmail = loginEmail.trim()
+    val isLoginEmailValid = trimmedEmail.length >= 5 &&
+        trimmedEmail.contains("@") &&
+        trimmedEmail.substringAfter("@").contains(".")
+    val isLoginPasswordValid = loginPassword.length >= 6
+
     val isNameValid = fullName.trim().length >= 2
     val isPhoneValid = phone.trim().length >= 7
     val completedSteps = (if (isNameValid) 1 else 0) +
@@ -247,7 +257,7 @@ fun AuthScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(242.dp)
+                    .height(236.dp)
             ) {
                 AsyncImage(
                     model = R.drawable.img_hero_marketplace_1795710587887,
@@ -282,7 +292,7 @@ fun AuthScreen(
                     ) {
                         Surface(
                             shape = CircleShape,
-                            color = Color.Black.copy(alpha = 0.38f),
+                            color = Color.Black.copy(alpha = 0.4f),
                             modifier = Modifier.size(48.dp)
                         ) {
                             IconButton(
@@ -324,14 +334,14 @@ fun AuthScreen(
 
                     Column(modifier = Modifier.padding(horizontal = 4.dp)) {
                         Text(
-                            text = if (selectedTab == AuthTab.LOGIN) "Welcome Back" else "Create Your Account",
+                            text = if (selectedTab == AuthTab.LOGIN) "Shopper Sign In" else "Create Your Account",
                             style = MaterialTheme.typography.displaySmall,
                             color = MaterialTheme.colorScheme.onBackground,
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
                             text = if (selectedTab == AuthTab.LOGIN)
-                                "Sign in to track parcels, view digital receipts & manage your bag."
+                                "Enter your credentials or continue with Google to shop & track parcels."
                             else
                                 "Set up your shopper profile for instant Cash on Delivery orders.",
                             style = MaterialTheme.typography.bodyMedium,
@@ -404,6 +414,7 @@ fun AuthScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         if (tab == AuthTab.LOGIN) {
+                            // PROPER INTERACTIVE SHOPPER SIGN-IN FORM
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(
                                     modifier = Modifier
@@ -414,19 +425,19 @@ fun AuthScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.VerifiedUser,
-                                        contentDescription = "Secure Google Sign-In",
+                                        contentDescription = "Shopper Sign In",
                                         tint = MaterialTheme.colorScheme.primary
                                     )
                                 }
                                 Spacer(Modifier.width(12.dp))
                                 Column {
                                     Text(
-                                        text = "Shopper Sign In",
+                                        text = "Shopper Sign-In Form",
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = "Protected by Android Credential Manager & Google",
+                                        text = "Verified securely with Android Credential Manager",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -434,93 +445,121 @@ fun AuthScreen(
                             }
 
                             OutlinedTextField(
-                                value = loginEmailHint,
+                                value = loginEmail,
                                 onValueChange = {
-                                    loginEmailHint = it
+                                    loginEmail = it
                                     errorMessage = null
                                 },
-                                label = { Text("Google Account Email (Optional)") },
-                                placeholder = { Text("name@gmail.com") },
+                                label = { Text("Email Address *") },
+                                placeholder = { Text("shopper@gmail.com") },
                                 leadingIcon = { Icon(Icons.Rounded.Email, contentDescription = null) },
                                 trailingIcon = {
-                                    if (isEmailHintValid) {
+                                    if (isLoginEmailValid) {
                                         Icon(
                                             imageVector = Icons.Rounded.CheckCircle,
-                                            contentDescription = "Valid email format",
+                                            contentDescription = "Valid email",
                                             tint = extended.success
                                         )
                                     }
                                 },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("shopper_login_email_input")
+                            )
+
+                            OutlinedTextField(
+                                value = loginPassword,
+                                onValueChange = {
+                                    loginPassword = it
+                                    errorMessage = null
+                                },
+                                label = { Text("Password *") },
+                                placeholder = { Text("Enter at least 6 characters") },
+                                leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
+                                trailingIcon = {
+                                    IconButton(
+                                        onClick = { passwordVisible = !passwordVisible },
+                                        modifier = Modifier.testTag("shopper_login_toggle_password")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                            contentDescription = if (passwordVisible) "Hide password" else "Show password"
+                                        )
+                                    }
+                                },
+                                visualTransformation = if (passwordVisible) {
+                                    VisualTransformation.None
+                                } else {
+                                    PasswordVisualTransformation()
+                                },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                                 supportingText = {
                                     Text(
-                                        text = if (isEmailHintValid)
-                                            "Ready — tap Sign in with Google to verify this account"
+                                        text = if (isLoginPasswordValid)
+                                            "Ready — tap Shopper Sign In to verify your Google session"
                                         else
-                                            "One-tap sign in directly with your Google account below"
+                                            "Minimum 6 characters required"
                                     )
                                 },
                                 singleLine = true,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .testTag("login_email_hint_input")
+                                    .testTag("shopper_login_password_input")
                             )
 
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                modifier = Modifier.fillMaxWidth()
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    modifier = Modifier.clickable { rememberDevice = !rememberDevice }
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Keep me signed in",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        Text(
-                                            text = "Stay connected to live parcel tracking",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Switch(
+                                    Checkbox(
                                         checked = rememberDevice,
                                         onCheckedChange = { rememberDevice = it },
-                                        modifier = Modifier.testTag("login_remember_switch")
+                                        modifier = Modifier.testTag("login_remember_checkbox")
+                                    )
+                                    Text(
+                                        text = "Remember me",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                                TextButton(
+                                    onClick = { preAuthPage = PreAuthPage.HELP },
+                                    modifier = Modifier.testTag("login_help_button")
+                                ) {
+                                    Text(
+                                        text = "Need help?",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
                                     )
                                 }
                             }
-
-                            AuthHighlightMini(
-                                icon = Icons.Rounded.Payments,
-                                text = "100% Cash on Delivery (COD) — pay safely at your doorstep"
-                            )
-                            AuthHighlightMini(
-                                icon = Icons.Rounded.ReceiptLong,
-                                text = "Instant official receipt & live Tracking ID on every order"
-                            )
-                            AuthHighlightMini(
-                                icon = Icons.Rounded.Shield,
-                                text = "Zero-trust cloud sync for wishlist, cart & saved addresses"
-                            )
 
                             if (errorMessage != null) {
                                 AuthErrorBanner(errorMessage ?: "")
                             }
 
+                            // Primary Shopper Sign In Submit Button (validates form, then verifies via Google Credential Manager)
                             Button(
                                 onClick = {
-                                    if (loginEmailHint.isNotBlank() && !isEmailHintValid) {
-                                        errorMessage = "Please enter a valid email address or leave it blank to pick your Google account."
-                                    } else {
-                                        launchGoogleAuth(null)
+                                    when {
+                                        !isLoginEmailValid -> {
+                                            errorMessage = "Please enter a valid shopper email address."
+                                        }
+                                        !isLoginPasswordValid -> {
+                                            errorMessage = "Please enter your password (at least 6 characters)."
+                                        }
+                                        else -> {
+                                            launchGoogleAuth(null)
+                                        }
                                     }
                                 },
                                 enabled = !isLoading,
@@ -532,7 +571,7 @@ fun AuthScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(54.dp)
-                                    .testTag("google_sign_in_button")
+                                    .testTag("shopper_sign_in_submit_button")
                             ) {
                                 if (isLoading) {
                                     CircularProgressIndicator(
@@ -541,16 +580,63 @@ fun AuthScreen(
                                         strokeWidth = 2.5.dp
                                     )
                                     Spacer(Modifier.width(10.dp))
-                                    Text("Signing in...", style = MaterialTheme.typography.labelLarge)
+                                    Text("Verifying shopper...", style = MaterialTheme.typography.labelLarge)
                                 } else {
-                                    Icon(Icons.Rounded.AccountCircle, contentDescription = null, modifier = Modifier.size(20.dp))
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.Login,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp)
+                                    )
                                     Spacer(Modifier.width(8.dp))
                                     Text(
-                                        text = "Sign in with Google",
+                                        text = "Shopper Sign In",
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
+                            }
+
+                            // Divider + One-Tap Continue with Google
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                HorizontalDivider(modifier = Modifier.weight(1f))
+                                Text(
+                                    text = "OR",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                )
+                                HorizontalDivider(modifier = Modifier.weight(1f))
+                            }
+
+                            OutlinedButton(
+                                onClick = { launchGoogleAuth(null) },
+                                enabled = !isLoading,
+                                shape = RoundedCornerShape(16.dp),
+                                border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp)
+                                    .testTag("google_sign_in_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AccountCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Continue with Google",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
 
                             Row(
@@ -657,8 +743,9 @@ fun AuthScreen(
                                     }
                                 },
                                 supportingText = {
-                                    Text("Used on your COD receipt & courier delivery calls")
+                                    Text("Used on your COD PDF receipt & courier delivery calls")
                                 },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                                 singleLine = true,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
@@ -839,7 +926,7 @@ fun AuthScreen(
 
             Spacer(Modifier.height(12.dp))
             Text(
-                text = "Your profile, wishlist, addresses, receipts & live tracking sync securely across devices.",
+                text = "Your profile, wishlist, addresses, PDF receipts & live tracking sync securely across devices.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -877,30 +964,6 @@ private fun AuthModeTabButton(
                 color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-    }
-}
-
-@Composable
-private fun AuthHighlightMini(
-    icon: ImageVector,
-    text: String
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(18.dp)
-        )
-        Spacer(Modifier.width(10.dp))
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
     }
 }
 

@@ -14,7 +14,9 @@ import com.example.data.model.OrderReceiptSnapshot
 import com.example.data.model.PendingSignUpData
 import com.example.data.model.PlatformSetting
 import com.example.data.model.Product
+import com.example.data.model.ProductRequest
 import com.example.data.model.Review
+import com.example.data.model.ShopNotification
 import com.example.data.model.SupportTicket
 import com.example.data.model.UserProfile
 import com.example.data.model.UserRole
@@ -48,6 +50,12 @@ sealed interface UiState<out T> {
     data class Error(val message: String) : UiState<Nothing>
 }
 
+data class SystemNotificationEvent(
+    val type: String,
+    val title: String,
+    val message: String
+)
+
 class ShopSphereViewModel(
     private val repository: MarketplaceRepository,
     private val themePreferences: ThemePreferences,
@@ -62,6 +70,9 @@ class ShopSphereViewModel(
 
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
+
+    private val _systemNotificationEvents = MutableSharedFlow<SystemNotificationEvent>(extraBufferCapacity = 8)
+    val systemNotificationEvents: SharedFlow<SystemNotificationEvent> = _systemNotificationEvents.asSharedFlow()
 
     private val _busyAction = MutableStateFlow(false)
     val busyAction: StateFlow<Boolean> = _busyAction.asStateFlow()
@@ -87,6 +98,12 @@ class ShopSphereViewModel(
     )
 
     val promoAlertsEnabled: StateFlow<Boolean> = themePreferences.promoAlertsFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+        initialValue = true
+    )
+
+    val reviewAlertsEnabled: StateFlow<Boolean> = themePreferences.reviewAlertsFlow.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
         initialValue = true
@@ -181,6 +198,20 @@ class ShopSphereViewModel(
     val supportTickets: StateFlow<List<SupportTicket>> =
         repository.observeSupportTickets(currentUserId).safeState(emptyList(), "supportTickets")
 
+    // Missing Product / Category suggestions submitted by this user to improve the store
+    val productRequests: StateFlow<List<ProductRequest>> =
+        repository.observeProductRequests(currentUserId).safeState(emptyList(), "productRequests")
+
+    // User-scoped notification inbox
+    val notifications: StateFlow<List<ShopNotification>> =
+        repository.observeNotifications(currentUserId).safeState(emptyList(), "notifications")
+
+    val unreadNotificationCount: StateFlow<Int> = notifications.map { list ->
+        list.count { !it.read }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), 0)
+
+    private var catalogAutoExpanded = false
+
     init {
         val currentFirebaseUser = Firebase.auth.currentUser
         if (currentFirebaseUser != null) {
@@ -192,6 +223,18 @@ class ShopSphereViewModel(
                         .joinToString(", ")
                     if (cityLabel.isNotBlank()) {
                         themePreferences.setActiveCity(cityLabel)
+                    }
+                }
+            }
+            val isBootstrap = currentFirebaseUser.email.equals(MarketplaceRepository.BOOTSTRAP_ADMIN_EMAIL, ignoreCase = true) &&
+                currentFirebaseUser.isEmailVerified
+            if (isBootstrap) {
+                viewModelScope.launch {
+                    productsState.collect { state ->
+                        if (!catalogAutoExpanded && state is UiState.Success && state.data.size < 15) {
+                            catalogAutoExpanded = true
+                            repository.seedMarketplaceCatalog()
+                        }
                     }
                 }
             }
@@ -212,6 +255,39 @@ class ShopSphereViewModel(
 
     fun setPromoAlerts(enabled: Boolean) {
         viewModelScope.launch { themePreferences.setPromoAlerts(enabled) }
+    }
+
+    fun setReviewAlerts(enabled: Boolean) {
+        viewModelScope.launch { themePreferences.setReviewAlerts(enabled) }
+    }
+
+    fun markNotificationRead(notificationId: String) {
+        viewModelScope.launch { repository.markNotificationRead(notificationId) }
+    }
+
+    fun markAllNotificationsRead() {
+        val unreadIds = notifications.value.filter { !it.read }.map { it.id }
+        if (unreadIds.isEmpty()) return
+        runAction("All notifications marked as read") {
+            repository.markAllNotificationsRead(unreadIds)
+        }
+    }
+
+    fun deleteNotification(notificationId: String) =
+        runAction("Notification removed") { repository.deleteNotification(notificationId) }
+
+    fun sendTestNotification() {
+        val title = "ShopSphere Notifications Active"
+        val body = "You will now receive real-time COD order updates, tracking alerts, exclusive deals, and review confirmations."
+        viewModelScope.launch {
+            repository.createNotification(
+                type = "SYSTEM",
+                title = title,
+                message = body
+            )
+            _systemNotificationEvents.tryEmit(SystemNotificationEvent("SYSTEM", title, body))
+            emitMessage("Test notification sent!")
+        }
     }
 
     fun watchProductReviews(productId: String) {
@@ -284,6 +360,27 @@ class ShopSphereViewModel(
         repository.submitSupportTicket(category, subject, message)
     }
 
+    // Missing Product / Category Suggestions
+    fun submitProductRequest(
+        requestType: String,
+        missingCategory: String,
+        missingProductName: String,
+        preferredPriceRange: String,
+        details: String,
+        onSubmitted: () -> Unit = {}
+    ) = runAction("Thank you! Your suggestion has been saved to help improve ShopSphere.", onSuccess = onSubmitted) {
+        repository.submitProductRequest(
+            requestType = requestType,
+            missingCategory = missingCategory,
+            missingProductName = missingProductName,
+            preferredPriceRange = preferredPriceRange,
+            details = details
+        )
+    }
+
+    fun deleteProductRequest(requestId: String) =
+        runAction("Suggestion removed") { repository.deleteProductRequest(requestId) }
+
     // Store Builder (Managed by future Seller & Admin Companion App)
     fun buildStoreApplication(
         storeName: String,
@@ -328,10 +425,52 @@ class ShopSphereViewModel(
             repository.toggleWishlist(product, saved)
         }
 
-    fun submitReview(productId: String, rating: Int, comment: String) =
-        runAction("Thank you for your review") {
-            repository.submitReview(productId, rating, comment)
+    fun submitReview(
+        productId: String,
+        productName: String,
+        rating: Int,
+        comment: String,
+        photoDataUri: String = "",
+        verifiedPurchase: Boolean = false,
+        honestRatingTag: String = "",
+        qualityScore: Int = rating,
+        deliveryScore: Int = rating,
+        onSubmitted: () -> Unit = {}
+    ) = runAction(
+        successMessage = if (photoDataUri.isNotBlank()) {
+            "Honest review & received product photo published! Thank you for building store trust."
+        } else {
+            "Thank you for your honest review!"
+        },
+        onSuccess = {
+            onSubmitted()
+            viewModelScope.launch {
+                val title = if (photoDataUri.isNotBlank()) "Photo Review Published" else "Honest Review Published"
+                val msg = "Your $rating-star review for $productName is now live and helping other shoppers trust ShopSphere."
+                repository.createNotification(
+                    type = "REVIEW",
+                    title = title,
+                    message = msg,
+                    relatedId = productId
+                )
+                if (reviewAlertsEnabled.value) {
+                    _systemNotificationEvents.tryEmit(SystemNotificationEvent("REVIEW", title, msg))
+                }
+            }
         }
+    ) {
+        repository.submitReview(
+            productId = productId,
+            productName = productName,
+            rating = rating,
+            comment = comment,
+            photoDataUri = photoDataUri,
+            verifiedPurchase = verifiedPurchase,
+            honestRatingTag = honestRatingTag,
+            qualityScore = qualityScore,
+            deliveryScore = deliveryScore
+        )
+    }
 
     fun placeOrder(
         selectedItems: List<CartItem>,
@@ -353,6 +492,19 @@ class ShopSphereViewModel(
             result.fold(
                 onSuccess = { receipt ->
                     emitMessage("Order placed! Receipt ${receipt.receiptNumber} & Tracking ${receipt.trackingNumber} generated.")
+                    val notifTitle = "Order ${receipt.orderNumber} Confirmed (COD)"
+                    val notifBody = "Tracking ID: ${receipt.trackingNumber} • Receipt: ${receipt.receiptNumber}. Recipient: ${receipt.recipientName}."
+                    repository.createNotification(
+                        type = "ORDER",
+                        title = notifTitle,
+                        message = notifBody,
+                        relatedId = receipt.orderId
+                    )
+                    if (orderAlertsEnabled.value) {
+                        _systemNotificationEvents.tryEmit(
+                            SystemNotificationEvent("ORDER", notifTitle, notifBody)
+                        )
+                    }
                     onOrderCreated(receipt)
                 },
                 onFailure = { err ->

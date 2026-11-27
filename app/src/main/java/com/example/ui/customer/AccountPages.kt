@@ -1,5 +1,7 @@
 package com.example.ui.customer
 
+import android.Manifest
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -44,6 +46,7 @@ import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Policy
+import androidx.compose.material.icons.rounded.RateReview
 import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
@@ -91,6 +94,7 @@ import com.example.data.model.VendorApplicationStatus
 import com.example.data.model.formatShortDate
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.ShopSphereThemeTokens
+import com.example.util.ShopNotificationHelper
 import com.example.util.UserAvatar
 import com.example.util.encodePickedImageToDataUri
 import kotlinx.coroutines.launch
@@ -144,15 +148,20 @@ fun SettingsScreen(
     darkMode: Boolean,
     orderAlerts: Boolean,
     promoAlerts: Boolean,
+    reviewAlerts: Boolean,
+    unreadNotificationCount: Int,
     addresses: List<Address>,
     onBack: () -> Unit,
     onEditProfile: () -> Unit,
     onOpenCollectedInfo: () -> Unit,
     onOpenStoreBuilder: () -> Unit,
+    onOpenNotifications: () -> Unit,
     onSelectCity: () -> Unit,
     onToggleDarkMode: (Boolean) -> Unit,
     onToggleOrderAlerts: (Boolean) -> Unit,
     onTogglePromoAlerts: (Boolean) -> Unit,
+    onToggleReviewAlerts: (Boolean) -> Unit,
+    onSendTestNotification: () -> Unit,
     onAddAddress: (String, String, String, String, String, String, String, Boolean) -> Unit,
     onDeleteAddress: (String) -> Unit,
     onOpenHelpSupport: () -> Unit,
@@ -161,7 +170,20 @@ fun SettingsScreen(
     onSignOut: () -> Unit
 ) {
     val extended = ShopSphereThemeTokens.extended
+    val context = LocalContext.current
     var showAddAddress by remember { mutableStateOf(false) }
+    var notificationsAllowed by remember {
+        mutableStateOf(ShopNotificationHelper.hasNotificationPermission(context))
+    }
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        notificationsAllowed = granted || ShopNotificationHelper.hasNotificationPermission(context)
+        if (notificationsAllowed) {
+            ShopNotificationHelper.ensureNotificationChannels(context)
+            onSendTestNotification()
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -307,12 +329,44 @@ fun SettingsScreen(
                                 testTag = "settings_switch_dark_mode"
                             )
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                            SettingsNavRow(
+                                icon = Icons.Rounded.NotificationsActive,
+                                title = "Notifications Inbox & Controls",
+                                subtitle = if (unreadNotificationCount > 0) {
+                                    "$unreadNotificationCount unread alert(s) • Device alerts ${if (notificationsAllowed) "ON" else "OFF"}"
+                                } else {
+                                    "Manage alerts & send test notification • Device alerts ${if (notificationsAllowed) "ON" else "OFF"}"
+                                },
+                                onClick = onOpenNotifications,
+                                testTag = "settings_row_notifications"
+                            )
+                            if (!notificationsAllowed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                Button(
+                                    onClick = {
+                                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                                        .height(48.dp)
+                                        .testTag("settings_enable_notifications_button")
+                                ) {
+                                    Text("Allow Device Notifications", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                             SettingsSwitchRow(
                                 icon = Icons.Rounded.NotificationsActive,
                                 title = "Order & Shipment Updates",
                                 subtitle = "Alerts when sellers pack or dispatch parcels",
                                 checked = orderAlerts,
-                                onCheckedChange = onToggleOrderAlerts,
+                                onCheckedChange = { enabled ->
+                                    onToggleOrderAlerts(enabled)
+                                    if (enabled && !notificationsAllowed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                },
                                 testTag = "settings_switch_order_alerts"
                             )
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
@@ -321,8 +375,27 @@ fun SettingsScreen(
                                 title = "Deals & Coupon Drops",
                                 subtitle = "Seasonal PKR flash sales & promo codes",
                                 checked = promoAlerts,
-                                onCheckedChange = onTogglePromoAlerts,
+                                onCheckedChange = { enabled ->
+                                    onTogglePromoAlerts(enabled)
+                                    if (enabled && !notificationsAllowed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                },
                                 testTag = "settings_switch_promo_alerts"
+                            )
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                            SettingsSwitchRow(
+                                icon = Icons.Rounded.RateReview,
+                                title = "Reviews & Store Trust Alerts",
+                                subtitle = "Alerts when your honest photo reviews are published",
+                                checked = reviewAlerts,
+                                onCheckedChange = { enabled ->
+                                    onToggleReviewAlerts(enabled)
+                                    if (enabled && !notificationsAllowed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                },
+                                testTag = "settings_switch_review_alerts"
                             )
                         }
                     }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,18 +22,28 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.rounded.AddShoppingCart
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Checkroom
+import androidx.compose.material.icons.rounded.Coffee
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FitnessCenter
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Hiking
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.ShoppingBag
+import androidx.compose.material.icons.rounded.Spa
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Watch
+import androidx.compose.material.icons.rounded.Weekend
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -46,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -65,6 +77,102 @@ import com.example.data.model.Vendor
 import com.example.data.model.formatPkr
 import com.example.ui.theme.ShopSphereThemeTokens
 
+private data class StudioProductArt(
+    val gradientStart: Color,
+    val gradientEnd: Color,
+    val accent: Color,
+    val icon: ImageVector,
+    val label: String
+)
+
+private fun studioArtForKey(imageKey: String): StudioProductArt? = when (imageKey.lowercase()) {
+    "headphones" -> StudioProductArt(
+        gradientStart = Color(0xFF1A2538),
+        gradientEnd = Color(0xFF2D4363),
+        accent = Color(0xFF7AD9C6),
+        icon = Icons.Rounded.Headphones,
+        label = "STUDIO AUDIO"
+    )
+    "earbuds" -> StudioProductArt(
+        gradientStart = Color(0xFF0E3E3B),
+        gradientEnd = Color(0xFF1B6B63),
+        accent = Color(0xFFA7F3D0),
+        icon = Icons.Rounded.Headphones,
+        label = "ANC WIRELESS"
+    )
+    "keyboard" -> StudioProductArt(
+        gradientStart = Color(0xFF2B2242),
+        gradientEnd = Color(0xFF473775),
+        accent = Color(0xFFC4B5FD),
+        icon = Icons.Rounded.Keyboard,
+        label = "MECHANICAL"
+    )
+    "serum" -> StudioProductArt(
+        gradientStart = Color(0xFF5D2A42),
+        gradientEnd = Color(0xFF9C4668),
+        accent = Color(0xFFFFD6E0),
+        icon = Icons.Rounded.Spa,
+        label = "GLOW SERUM"
+    )
+    "skincare" -> StudioProductArt(
+        gradientStart = Color(0xFF2B4C4A),
+        gradientEnd = Color(0xFF4E807C),
+        accent = Color(0xFFDFF6F0),
+        icon = Icons.Rounded.Spa,
+        label = "BOTANICAL"
+    )
+    "oud" -> StudioProductArt(
+        gradientStart = Color(0xFF3E2723),
+        gradientEnd = Color(0xFF795548),
+        accent = Color(0xFFFFE0B2),
+        icon = Icons.Rounded.AutoAwesome,
+        label = "ROYAL OUD"
+    )
+    "leather_bag" -> StudioProductArt(
+        gradientStart = Color(0xFF4A2E1B),
+        gradientEnd = Color(0xFF8C5A3C),
+        accent = Color(0xFFFDE68A),
+        icon = Icons.Rounded.ShoppingBag,
+        label = "FULL GRAIN"
+    )
+    "lamp" -> StudioProductArt(
+        gradientStart = Color(0xFF2C3531),
+        gradientEnd = Color(0xFF5B6D5B),
+        accent = Color(0xFFFEF08A),
+        icon = Icons.Rounded.Lightbulb,
+        label = "WARM LIVING"
+    )
+    "coffee" -> StudioProductArt(
+        gradientStart = Color(0xFF3A241A),
+        gradientEnd = Color(0xFF6F4E37),
+        accent = Color(0xFFFED7AA),
+        icon = Icons.Rounded.Coffee,
+        label = "BARISTA PRO"
+    )
+    "fitness" -> StudioProductArt(
+        gradientStart = Color(0xFF0F4C5C),
+        gradientEnd = Color(0xFF1E7E8C),
+        accent = Color(0xFF99F6E4),
+        icon = Icons.Rounded.FitnessCenter,
+        label = "ACTIVE PRO"
+    )
+    "sunglasses" -> StudioProductArt(
+        gradientStart = Color(0xFF263238),
+        gradientEnd = Color(0xFF546E7A),
+        accent = Color(0xFFFFCCBC),
+        icon = Icons.Rounded.Visibility,
+        label = "UV400 POLAR"
+    )
+    "kurta" -> StudioProductArt(
+        gradientStart = Color(0xFF1B4332),
+        gradientEnd = Color(0xFF2D6A4F),
+        accent = Color(0xFFD8F3DC),
+        icon = Icons.Rounded.Checkroom,
+        label = "CRAFTED LINEN"
+    )
+    else -> null
+}
+
 @Composable
 fun ProductImage(
     imageKey: String,
@@ -72,6 +180,52 @@ fun ProductImage(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop
 ) {
+    val studioArt = studioArtForKey(imageKey)
+    if (studioArt != null) {
+        BoxWithConstraints(
+            modifier = modifier.background(
+                Brush.linearGradient(
+                    colors = listOf(studioArt.gradientStart, studioArt.gradientEnd)
+                )
+            ),
+            contentAlignment = Alignment.Center
+        ) {
+            val isCompact = maxWidth < 100.dp || maxHeight < 100.dp
+            Box(
+                modifier = Modifier
+                    .size(if (isCompact) 40.dp else 88.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = studioArt.icon,
+                    contentDescription = contentDescription,
+                    tint = studioArt.accent,
+                    modifier = Modifier.size(if (isCompact) 22.dp else 44.dp)
+                )
+            }
+            if (!isCompact) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color.Black.copy(alpha = 0.30f),
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(10.dp)
+                ) {
+                    Text(
+                        text = studioArt.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = studioArt.accent,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+        }
+        return
+    }
+
     val model: Any = when {
         imageKey.equals("denim", true) || imageKey.equals("apparel", true) || imageKey.equals("jacket", true) ->
             R.drawable.img_product_denim_1795710589486
@@ -100,6 +254,11 @@ fun categoryIconForKey(iconKey: String): ImageVector = when (iconKey.lowercase()
     "watch", "watches" -> Icons.Rounded.Watch
     "bags" -> Icons.Rounded.ShoppingBag
     "tech", "electronics" -> Icons.Rounded.Devices
+    "beauty", "skincare" -> Icons.Rounded.Spa
+    "home", "living" -> Icons.Rounded.Weekend
+    "fragrance", "fragrances", "oud" -> Icons.Rounded.AutoAwesome
+    "sports", "fitness" -> Icons.Rounded.FitnessCenter
+    "eyewear", "sunglasses" -> Icons.Rounded.Visibility
     else -> Icons.Rounded.Inventory2
 }
 

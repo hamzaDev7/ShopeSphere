@@ -75,7 +75,10 @@ import com.example.ui.customer.CustomerHomeScreen
 import com.example.ui.customer.CustomerOrdersScreen
 import com.example.ui.customer.EditProfileScreen
 import com.example.ui.customer.HelpAndSupportScreen
+import com.example.ui.customer.MissingProductFeedbackScreen
+import com.example.ui.customer.NotificationsScreen
 import com.example.ui.customer.OrderReceiptScreen
+import com.example.ui.customer.OrderTrackingHubScreen
 import com.example.ui.customer.PrivacyPolicyScreen
 import com.example.ui.customer.ProductDetailScreen
 import com.example.ui.customer.ProfileScreen
@@ -91,6 +94,7 @@ import com.example.ui.viewmodel.CartEvent
 import com.example.ui.viewmodel.CartViewModel
 import com.example.ui.viewmodel.ShopSphereViewModel
 import com.example.ui.viewmodel.UiState
+import com.example.util.ShopNotificationHelper
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -110,7 +114,10 @@ private sealed interface CustomerOverlay {
     data class Checkout(val coupon: Coupon?) : CustomerOverlay
     data class OrderReceipt(val receipt: OrderReceiptSnapshot) : CustomerOverlay
     data object Orders : CustomerOverlay
+    data object TrackingHub : CustomerOverlay
     data class TrackOrder(val orderId: String) : CustomerOverlay
+    data object Notifications : CustomerOverlay
+    data class MissingProductFeedback(val initialQuery: String = "") : CustomerOverlay
     data object Settings : CustomerOverlay
     data object EditProfile : CustomerOverlay
     data object CollectedInfo : CustomerOverlay
@@ -124,6 +131,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        ShopNotificationHelper.ensureNotificationChannels(this)
         setContent {
             ShopSphereRoot()
         }
@@ -218,6 +226,17 @@ private fun AuthenticatedCustomerApp(
         }
     }
 
+    LaunchedEffect(viewModel) {
+        viewModel.systemNotificationEvents.collect { event ->
+            ShopNotificationHelper.showSystemNotification(
+                context = context,
+                type = event.type,
+                title = event.title,
+                message = event.message
+            )
+        }
+    }
+
     LaunchedEffect(cartViewModel) {
         cartViewModel.events.collect { event ->
             when (event) {
@@ -240,6 +259,7 @@ private fun AuthenticatedCustomerApp(
     val activeCity by viewModel.activeCity.collectAsStateWithLifecycle()
     val orderAlerts by viewModel.orderAlertsEnabled.collectAsStateWithLifecycle()
     val promoAlerts by viewModel.promoAlertsEnabled.collectAsStateWithLifecycle()
+    val reviewAlerts by viewModel.reviewAlertsEnabled.collectAsStateWithLifecycle()
     val userProfile by viewModel.userProfile.collectAsStateWithLifecycle()
     val canSeedEmptyCatalog by viewModel.canSeedEmptyCatalog.collectAsStateWithLifecycle()
 
@@ -258,6 +278,9 @@ private fun AuthenticatedCustomerApp(
     val customerVendorOrders by viewModel.customerVendorOrders.collectAsStateWithLifecycle()
     val myStores by viewModel.myStoreApplications.collectAsStateWithLifecycle()
     val supportTickets by viewModel.supportTickets.collectAsStateWithLifecycle()
+    val productRequests by viewModel.productRequests.collectAsStateWithLifecycle()
+    val notifications by viewModel.notifications.collectAsStateWithLifecycle()
+    val unreadNotificationCount by viewModel.unreadNotificationCount.collectAsStateWithLifecycle()
 
     LaunchedEffect(settings.standardShippingPkr) {
         cartViewModel.syncShippingRate(settings.standardShippingPkr)
@@ -360,11 +383,19 @@ private fun AuthenticatedCustomerApp(
                     val product = allProducts.firstOrNull { it.id == overlay.productId }
                     if (product != null) {
                         val vendor = approvedVendors.firstOrNull { it.id == product.vendorId }
+                        val hasPurchased = remember(allCustomerOrders, customerVendorOrders, product.name) {
+                            allCustomerOrders.any { it.primaryItemName.equals(product.name, ignoreCase = true) } ||
+                                customerVendorOrders.any {
+                                    it.primaryItemName.equals(product.name, ignoreCase = true) ||
+                                        it.itemsSummary.contains(product.name, ignoreCase = true)
+                                }
+                        }
                         ProductDetailScreen(
                             product = product,
                             vendor = vendor,
                             reviews = selectedProductReviews,
                             isWishlisted = wishlistIds.contains(product.id),
+                            hasPurchasedProduct = hasPurchased,
                             onWatchReviews = { viewModel.watchProductReviews(it) },
                             onBack = { popOverlay() },
                             onCartClick = {
@@ -385,9 +416,20 @@ private fun AuthenticatedCustomerApp(
                                 clearOverlays()
                                 activeTab = CustomerTab.CART
                             },
-                            onSubmitReview = { rating, comment ->
-                                viewModel.submitReview(product.id, rating, comment)
-                            }
+                            onSubmitReview = { rating, comment, photoUri, honestTag, quality, delivery ->
+                                viewModel.submitReview(
+                                    productId = product.id,
+                                    productName = product.name,
+                                    rating = rating,
+                                    comment = comment,
+                                    photoDataUri = photoUri,
+                                    verifiedPurchase = hasPurchased,
+                                    honestRatingTag = honestTag,
+                                    qualityScore = quality,
+                                    deliveryScore = delivery
+                                )
+                            },
+                            onReviewError = { msg -> viewModel.emitMessage(msg) }
                         )
                     } else {
                         LaunchedEffect(overlay.productId) { popOverlay() }
@@ -525,6 +567,65 @@ private fun AuthenticatedCustomerApp(
                     }
                 }
 
+                is CustomerOverlay.TrackingHub -> {
+                    OrderTrackingHubScreen(
+                        orders = allCustomerOrders,
+                        vendorOrders = customerVendorOrders,
+                        onBack = { popOverlay() },
+                        onOpenOrderDetail = { order -> pushOverlay(CustomerOverlay.TrackOrder(order.id)) },
+                        onOpenReceipt = { order ->
+                            pushOverlay(
+                                CustomerOverlay.OrderReceipt(
+                                    buildOrderReceiptFromOrder(order, customerVendorOrders)
+                                )
+                            )
+                        },
+                        onExploreCatalog = {
+                            clearOverlays()
+                            activeTab = CustomerTab.CATEGORIES
+                        },
+                        onCopiedMessage = { msg -> viewModel.emitMessage(msg) }
+                    )
+                }
+
+                is CustomerOverlay.MissingProductFeedback -> {
+                    MissingProductFeedbackScreen(
+                        existingRequests = productRequests,
+                        busy = busyAction,
+                        initialQuery = overlay.initialQuery,
+                        onBack = { popOverlay() },
+                        onSubmitRequest = { reqType, category, productName, budget, details, onDone ->
+                            viewModel.submitProductRequest(
+                                requestType = reqType,
+                                missingCategory = category,
+                                missingProductName = productName,
+                                preferredPriceRange = budget,
+                                details = details,
+                                onSubmitted = onDone
+                            )
+                        },
+                        onDeleteRequest = { requestId -> viewModel.deleteProductRequest(requestId) }
+                    )
+                }
+
+                is CustomerOverlay.Notifications -> {
+                    NotificationsScreen(
+                        notifications = notifications,
+                        orderAlertsEnabled = orderAlerts,
+                        promoAlertsEnabled = promoAlerts,
+                        reviewAlertsEnabled = reviewAlerts,
+                        onBack = { popOverlay() },
+                        onToggleOrderAlerts = { viewModel.setOrderAlerts(it) },
+                        onTogglePromoAlerts = { viewModel.setPromoAlerts(it) },
+                        onToggleReviewAlerts = { viewModel.setReviewAlerts(it) },
+                        onSendTestNotification = { viewModel.sendTestNotification() },
+                        onMarkRead = { id -> viewModel.markNotificationRead(id) },
+                        onMarkAllRead = { viewModel.markAllNotificationsRead() },
+                        onDeleteNotification = { id -> viewModel.deleteNotification(id) },
+                        onMessage = { msg -> viewModel.emitMessage(msg) }
+                    )
+                }
+
                 is CustomerOverlay.Settings -> {
                     SettingsScreen(
                         userProfile = userProfile,
@@ -532,15 +633,20 @@ private fun AuthenticatedCustomerApp(
                         darkMode = darkMode,
                         orderAlerts = orderAlerts,
                         promoAlerts = promoAlerts,
+                        reviewAlerts = reviewAlerts,
+                        unreadNotificationCount = unreadNotificationCount,
                         addresses = addresses,
                         onBack = { popOverlay() },
                         onEditProfile = { pushOverlay(CustomerOverlay.EditProfile) },
                         onOpenCollectedInfo = { pushOverlay(CustomerOverlay.CollectedInfo) },
                         onOpenStoreBuilder = { pushOverlay(CustomerOverlay.StoreBuilder) },
+                        onOpenNotifications = { pushOverlay(CustomerOverlay.Notifications) },
                         onSelectCity = { showCityPicker = true },
                         onToggleDarkMode = { viewModel.setDarkMode(it) },
                         onToggleOrderAlerts = { viewModel.setOrderAlerts(it) },
                         onTogglePromoAlerts = { viewModel.setPromoAlerts(it) },
+                        onToggleReviewAlerts = { viewModel.setReviewAlerts(it) },
+                        onSendTestNotification = { viewModel.sendTestNotification() },
                         onAddAddress = { label, recipient, phone, street, city, province, postal, isDefault ->
                             viewModel.addAddress(label, recipient, phone, street, city, province, postal, isDefault)
                         },
@@ -649,6 +755,7 @@ private fun AuthenticatedCustomerApp(
                                 userName = userProfile?.displayName?.ifBlank { "Shopper" } ?: "Shopper",
                                 activeCity = activeCity,
                                 cartCount = cartBadgeCount,
+                                unreadNotificationCount = unreadNotificationCount,
                                 categoriesState = categoriesState,
                                 banners = banners,
                                 vendors = approvedVendors,
@@ -661,6 +768,7 @@ private fun AuthenticatedCustomerApp(
                                     activeTab = CustomerTab.CATEGORIES
                                 },
                                 onCartClick = { activeTab = CustomerTab.CART },
+                                onNotificationsClick = { pushOverlay(CustomerOverlay.Notifications) },
                                 onCategoryClick = { catId ->
                                     catalogInitialCategory = catId
                                     activeTab = CustomerTab.CATEGORIES
@@ -673,6 +781,10 @@ private fun AuthenticatedCustomerApp(
                                 onSeeAllProducts = {
                                     catalogInitialCategory = null
                                     activeTab = CustomerTab.CATEGORIES
+                                },
+                                onTrackOrderClick = { pushOverlay(CustomerOverlay.TrackingHub) },
+                                onSuggestMissingClick = { query ->
+                                    pushOverlay(CustomerOverlay.MissingProductFeedback(query))
                                 }
                             )
                         }
@@ -686,7 +798,10 @@ private fun AuthenticatedCustomerApp(
                                 onBack = { activeTab = CustomerTab.HOME },
                                 onProductClick = { prod -> pushOverlay(CustomerOverlay.ProductDetail(prod.id)) },
                                 onWishlistToggle = { prod, saved -> viewModel.toggleWishlist(prod, saved) },
-                                onQuickAdd = { prod -> cartViewModel.addItem(prod) }
+                                onQuickAdd = { prod -> cartViewModel.addItem(prod) },
+                                onSuggestMissingClick = { query ->
+                                    pushOverlay(CustomerOverlay.MissingProductFeedback(query))
+                                }
                             )
                         }
 
@@ -730,10 +845,14 @@ private fun AuthenticatedCustomerApp(
                                 addresses = addresses,
                                 orderCount = allCustomerOrders.size,
                                 wishlistCount = wishlistItems.size,
+                                unreadNotificationCount = unreadNotificationCount,
                                 activeCity = activeCity,
                                 onQuickUploadPhoto = { dataUri -> viewModel.updateProfilePhoto(dataUri) },
                                 onPhotoError = { msg -> viewModel.emitMessage(msg) },
                                 onOpenOrders = { pushOverlay(CustomerOverlay.Orders) },
+                                onOpenTrackingHub = { pushOverlay(CustomerOverlay.TrackingHub) },
+                                onOpenNotifications = { pushOverlay(CustomerOverlay.Notifications) },
+                                onOpenMissingFeedback = { pushOverlay(CustomerOverlay.MissingProductFeedback()) },
                                 onOpenEditProfile = { pushOverlay(CustomerOverlay.EditProfile) },
                                 onOpenSettings = { pushOverlay(CustomerOverlay.Settings) },
                                 onOpenCollectedInfo = { pushOverlay(CustomerOverlay.CollectedInfo) },

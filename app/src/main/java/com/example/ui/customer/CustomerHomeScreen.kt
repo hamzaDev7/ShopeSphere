@@ -27,7 +27,10 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CardGiftcard
+import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material.icons.rounded.Star
@@ -85,6 +88,7 @@ fun CustomerHomeScreen(
     userName: String,
     activeCity: String,
     cartCount: Int,
+    unreadNotificationCount: Int,
     categoriesState: UiState<List<Category>>,
     banners: List<Banner>,
     vendors: List<Vendor>,
@@ -94,13 +98,16 @@ fun CustomerHomeScreen(
     onCityClick: () -> Unit,
     onSearchClick: () -> Unit,
     onCartClick: () -> Unit,
+    onNotificationsClick: () -> Unit,
     onCategoryClick: (String) -> Unit,
     onProductClick: (Product) -> Unit,
     onVendorClick: (Vendor) -> Unit,
     onWishlistToggle: (Product, Boolean) -> Unit,
     onQuickAdd: (Product) -> Unit,
     onSeedMarketplace: () -> Unit,
-    onSeeAllProducts: () -> Unit
+    onSeeAllProducts: () -> Unit,
+    onTrackOrderClick: () -> Unit,
+    onSuggestMissingClick: (String) -> Unit
 ) {
     val extended = ShopSphereThemeTokens.extended
     val heroBanner = banners.firstOrNull()
@@ -176,7 +183,36 @@ fun CustomerHomeScreen(
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = Color.White.copy(alpha = 0.78f),
-                                modifier = Modifier.size(44.dp)
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                IconButton(
+                                    onClick = onNotificationsClick,
+                                    modifier = Modifier.testTag("home_notifications_button")
+                                ) {
+                                    BadgedBox(
+                                        badge = {
+                                            if (unreadNotificationCount > 0) {
+                                                Badge(containerColor = extended.coralAccent) {
+                                                    Text(
+                                                        text = unreadNotificationCount.coerceAtMost(99).toString(),
+                                                        color = Color.White
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Notifications,
+                                            contentDescription = "Notifications and alerts",
+                                            tint = EmeraldDeep
+                                        )
+                                    }
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = Color.White.copy(alpha = 0.78f),
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 IconButton(
                                     onClick = onSearchClick,
@@ -192,7 +228,7 @@ fun CustomerHomeScreen(
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = Color.White.copy(alpha = 0.78f),
-                                modifier = Modifier.size(44.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 IconButton(
                                     onClick = onCartClick,
@@ -296,6 +332,81 @@ fun CustomerHomeScreen(
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+
+                    // Quick Action Strip: Order Tracking & Missing Product Feedback
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color.White.copy(alpha = 0.88f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clickable(onClick = onTrackOrderClick)
+                                .testTag("home_quick_track_card")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.LocalShipping,
+                                    contentDescription = null,
+                                    tint = EmeraldDeep,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Track Order",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = EmeraldDeep,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color.White.copy(alpha = 0.88f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clickable { onSuggestMissingClick("") }
+                                .testTag("home_quick_suggest_card")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lightbulb,
+                                    contentDescription = null,
+                                    tint = extended.coralAccent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Suggest Item",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = EmeraldDeep,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
                             }
                         }
                     }
@@ -502,7 +613,84 @@ fun CustomerHomeScreen(
                             }
                         }
                     }
+
+                    // Store Improvement Feedback Banner asking what category or product is missing
+                    item {
+                        Spacer(Modifier.height(16.dp))
+                        MissingItemPromptCard(
+                            onSuggestClick = { onSuggestMissingClick("") },
+                            buttonTag = "home_suggest_missing_button",
+                            modifier = Modifier.padding(horizontal = 20.dp)
+                        )
+                    }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MissingItemPromptCard(
+    onSuggestClick: () -> Unit,
+    buttonTag: String,
+    modifier: Modifier = Modifier
+) {
+    val extended = ShopSphereThemeTokens.extended
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(extended.mintSurface),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Lightbulb,
+                        contentDescription = "Suggest missing product",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "What's Missing From Our Store?",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Text(
+                        text = "Tell us which product category or specific item you want us to add next.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Button(
+                onClick = onSuggestClick,
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = extended.coralAccent,
+                    contentColor = Color.White
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag(buttonTag)
+            ) {
+                Text(
+                    text = "Suggest Missing Category or Product",
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
     }
@@ -553,7 +741,8 @@ fun CatalogScreen(
     onBack: () -> Unit,
     onProductClick: (Product) -> Unit,
     onWishlistToggle: (Product, Boolean) -> Unit,
-    onQuickAdd: (Product) -> Unit
+    onQuickAdd: (Product) -> Unit,
+    onSuggestMissingClick: (String) -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategoryId by remember(initialCategoryId) { mutableStateOf(initialCategoryId) }
@@ -693,10 +882,13 @@ fun CatalogScreen(
 
         if (filteredProducts.isEmpty()) {
             item {
+                val trimmed = searchQuery.trim()
                 EmptyStateView(
                     icon = Icons.Rounded.Search,
                     title = "No matching products",
-                    subtitle = "Try clearing filters or searching another keyword."
+                    subtitle = "Couldn't find what you're looking for? Tell us which category or product is missing so we can add it.",
+                    ctaLabel = if (trimmed.isNotEmpty()) "Suggest \"$trimmed\" to Store" else "Suggest Missing Item",
+                    onCtaClick = { onSuggestMissingClick(trimmed) }
                 )
             }
         } else {
@@ -722,6 +914,14 @@ fun CatalogScreen(
                     }
                     if (rowItems.size == 1) Spacer(Modifier.weight(1f))
                 }
+            }
+            item {
+                Spacer(Modifier.height(14.dp))
+                MissingItemPromptCard(
+                    onSuggestClick = { onSuggestMissingClick(searchQuery.trim()) },
+                    buttonTag = "catalog_suggest_missing_button",
+                    modifier = Modifier.padding(horizontal = 20.dp)
+                )
             }
         }
     }
