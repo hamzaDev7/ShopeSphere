@@ -347,12 +347,46 @@ test("Multi-vendor atomic order creation, vendor fulfillment isolation, immutabl
   const otherDb = testEnv.authenticatedContext(OTHER_UID).firestore();
   const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
 
-  // Atomic batch creating parent order + child vendorOrder + immutable ledger entry
+  // Non-COD payment method is rejected on new order creation (COD-only policy)
+  await assertFails(
+    customerDb.collection("orders").doc("ord_non_cod").set({
+      orderNumber: "SS-9999",
+      receiptNumber: "RCP-9999",
+      trackingNumber: "TRK-PK-9999",
+      customerId: CUSTOMER_UID,
+      customerName: "Alice Khan",
+      recipientName: "Alice Khan",
+      recipientPhone: "+92 300 1112233",
+      itemSubtotalPkr: 7500,
+      discountTotalPkr: 0,
+      shippingTotalPkr: 250,
+      grandTotalPkr: 7750,
+      currency: "PKR",
+      shippingLabel: "Home",
+      shippingAddressLine: "House 14, Gulberg III",
+      shippingCity: "Lahore",
+      paymentMethod: "JAZZCASH",
+      paymentStatus: "PENDING_VERIFICATION",
+      orderStatus: "PENDING_CONFIRMATION",
+      vendorCount: 1,
+      itemCount: 1,
+      primaryItemName: "Urban Denim Jacket",
+      primaryItemImageKey: "denim",
+      createdAt: pastDate(2000),
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Atomic batch creating parent order + child vendorOrder + immutable ledger entry with receipt & tracking ID
   const batch = customerDb.batch();
   batch.set(customerDb.collection("orders").doc("ord_1001"), {
     orderNumber: "SS-1001",
+    receiptNumber: "RCP-1001",
+    trackingNumber: "TRK-PK-1001",
     customerId: CUSTOMER_UID,
     customerName: "Alice Khan",
+    recipientName: "Alice Khan",
+    recipientPhone: "+92 300 1112233",
     itemSubtotalPkr: 7500,
     discountTotalPkr: 500,
     shippingTotalPkr: 250,
@@ -391,6 +425,7 @@ test("Multi-vendor atomic order creation, vendor fulfillment isolation, immutabl
     commissionPkr: 700,
     vendorNetPkr: 6300,
     fulfillmentStatus: "PENDING_CONFIRMATION",
+    trackingNumber: "TRK-PK-1001-V1",
     shippingCity: "Lahore",
     paymentMethod: "COD",
     createdAt: pastDate(2000),
@@ -476,3 +511,90 @@ test("Tampered future timestamp is rejected", async () => {
     })
   );
 });
+
+test("Extended profile updates, avatar data URI, support tickets, and store builder metadata", async () => {
+  const aliceDb = testEnv.authenticatedContext(CUSTOMER_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(OTHER_UID, { email: "bob@example.com", email_verified: true }).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+  const created = pastDate(8000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(CUSTOMER_UID).set({
+      uid: CUSTOMER_UID,
+      displayName: "Alice Khan",
+      email: "alice@example.com",
+      phone: "+92 300 5551234",
+      city: "Lahore",
+      province: "Punjab",
+      acceptedTerms: true,
+      role: "CUSTOMER",
+      accountStatus: "ACTIVE",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(CUSTOMER_UID).update({
+      photoUrl: "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/",
+      bio: "Fashion & tech shopper in Lahore",
+      gender: "Female",
+      dateOfBirth: "1998-05-14",
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Support ticket creation + cross-user denial + admin reply
+  await assertSucceeds(
+    aliceDb.collection("users").doc(CUSTOMER_UID).collection("supportTickets").doc("tkt_1").set({
+      userId: CUSTOMER_UID,
+      userEmail: "alice@example.com",
+      category: "Order Issue",
+      subject: "Need delivery update",
+      message: "Please confirm when my parcel will arrive in Lahore.",
+      status: "OPEN",
+      createdAt: pastDate(3000),
+      updatedAt: pastDate(3000),
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(CUSTOMER_UID).collection("supportTickets").doc("tkt_1").get()
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(CUSTOMER_UID).collection("supportTickets").doc("tkt_1").update({
+      status: "RESOLVED",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("users").doc(CUSTOMER_UID).collection("supportTickets").doc("tkt_1").update({
+      status: "RESOLVED",
+      adminReply: "Your parcel is scheduled for delivery tomorrow morning.",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Store Builder submission with supportPhone & logoData
+  await assertSucceeds(
+    aliceDb.collection("vendors").doc("store_alice_1").set({
+      ownerUid: CUSTOMER_UID,
+      ownerName: "Alice Khan",
+      storeName: "Alice Atelier",
+      slug: "alice-atelier",
+      description: "Curated ethnic and modern wardrobe crafted in Lahore.",
+      city: "Lahore",
+      province: "Punjab",
+      businessCategory: "Fashion",
+      supportPhone: "+92 321 9876543",
+      logoData: "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/",
+      applicationStatus: "SUBMITTED",
+      active: false,
+      featured: false,
+      commissionRate: 10.0,
+      rating: 4.8,
+      createdAt: pastDate(2000),
+      updatedAt: pastDate(2000),
+    })
+  );
+});
+

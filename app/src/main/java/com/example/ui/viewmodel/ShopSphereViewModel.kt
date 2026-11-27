@@ -5,23 +5,20 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.ThemePreferences
 import com.example.data.model.Address
-import com.example.data.model.AuditLog
 import com.example.data.model.Banner
 import com.example.data.model.CartItem
 import com.example.data.model.Category
 import com.example.data.model.Coupon
-import com.example.data.model.LedgerEntry
 import com.example.data.model.Order
-import com.example.data.model.OrderStatus
-import com.example.data.model.PaymentMethod
-import com.example.data.model.PayoutRequest
+import com.example.data.model.OrderReceiptSnapshot
+import com.example.data.model.PendingSignUpData
 import com.example.data.model.PlatformSetting
 import com.example.data.model.Product
 import com.example.data.model.Review
+import com.example.data.model.SupportTicket
 import com.example.data.model.UserProfile
 import com.example.data.model.UserRole
 import com.example.data.model.Vendor
-import com.example.data.model.VendorApplicationStatus
 import com.example.data.model.VendorOrder
 import com.example.data.model.WishlistItem
 import com.example.data.remote.MarketplaceRepository
@@ -51,16 +48,11 @@ sealed interface UiState<out T> {
     data class Error(val message: String) : UiState<Nothing>
 }
 
-enum class WorkspaceMode(val label: String) {
-    CUSTOMER("Shop"),
-    VENDOR("Seller"),
-    ADMIN("Admin")
-}
-
 class ShopSphereViewModel(
     private val repository: MarketplaceRepository,
     private val themePreferences: ThemePreferences,
-    private val currentUserId: String
+    private val currentUserId: String,
+    pendingSignUpData: PendingSignUpData? = null
 ) : ViewModel() {
 
     private companion object {
@@ -70,9 +62,6 @@ class ShopSphereViewModel(
 
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
-
-    private val _workspaceMode = MutableStateFlow(WorkspaceMode.CUSTOMER)
-    val workspaceMode: StateFlow<WorkspaceMode> = _workspaceMode.asStateFlow()
 
     private val _busyAction = MutableStateFlow(false)
     val busyAction: StateFlow<Boolean> = _busyAction.asStateFlow()
@@ -89,6 +78,18 @@ class ShopSphereViewModel(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
         initialValue = "Lahore, Punjab"
+    )
+
+    val orderAlertsEnabled: StateFlow<Boolean> = themePreferences.orderAlertsFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+        initialValue = true
+    )
+
+    val promoAlertsEnabled: StateFlow<Boolean> = themePreferences.promoAlertsFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+        initialValue = true
     )
 
     private fun <T> Flow<T>.toUiState(label: String): StateFlow<UiState<T>> =
@@ -121,11 +122,11 @@ class ShopSphereViewModel(
             initialValue = initial
         )
 
-    // Profile & Role Authorization
+    // Profile & Catalog Bootstrap Authorization
     val userProfile: StateFlow<UserProfile?> =
         repository.observeUserProfile(currentUserId).safeState(null, "userProfile")
 
-    val isAdminAuthorized: StateFlow<Boolean> = userProfile.map { profile ->
+    val canSeedEmptyCatalog: StateFlow<Boolean> = userProfile.map { profile ->
         val firebaseUser = Firebase.auth.currentUser
         val isBootstrap = firebaseUser != null &&
             firebaseUser.email.equals(MarketplaceRepository.BOOTSTRAP_ADMIN_EMAIL, ignoreCase = true) &&
@@ -163,9 +164,6 @@ class ShopSphereViewModel(
     val addresses: StateFlow<List<Address>> =
         repository.observeAddresses(currentUserId).safeState(emptyList(), "addresses")
 
-    val cartItems: StateFlow<List<CartItem>> =
-        repository.observeCart(currentUserId).safeState(emptyList(), "cart")
-
     val wishlistItems: StateFlow<List<WishlistItem>> =
         repository.observeWishlist(currentUserId).safeState(emptyList(), "wishlist")
 
@@ -175,68 +173,29 @@ class ShopSphereViewModel(
     val customerVendorOrders: StateFlow<List<VendorOrder>> =
         repository.observeCustomerVendorOrders(currentUserId).safeState(emptyList(), "customerVendorOrders")
 
-    // Vendor Scoped Streams
-    val myVendors: StateFlow<List<Vendor>> =
-        repository.observeMyVendors(currentUserId).safeState(emptyList(), "myVendors")
+    // Store Builder Applications submitted by this user (managed in upcoming Seller/Admin companion app)
+    val myStoreApplications: StateFlow<List<Vendor>> =
+        repository.observeMyVendors(currentUserId).safeState(emptyList(), "myStoreApplications")
 
-    val myVendorProducts: StateFlow<List<Product>> =
-        repository.observeVendorProducts(currentUserId).safeState(emptyList(), "myVendorProducts")
-
-    val myVendorOrders: StateFlow<List<VendorOrder>> =
-        repository.observeVendorOrdersForSeller(currentUserId).safeState(emptyList(), "myVendorOrders")
-
-    val myVendorLedger: StateFlow<List<LedgerEntry>> =
-        repository.observeVendorLedger(currentUserId).safeState(emptyList(), "myVendorLedger")
-
-    val myVendorPayouts: StateFlow<List<PayoutRequest>> =
-        repository.observeVendorPayouts(currentUserId).safeState(emptyList(), "myVendorPayouts")
-
-    // Admin Streams (ONLY subscribed when authorized as Admin!)
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val adminVendors: StateFlow<List<Vendor>> = isAdminAuthorized.flatMapLatest { admin ->
-        if (admin) repository.observeAllVendorsAdmin(currentUserId) else flowOf(emptyList())
-    }.safeState(emptyList(), "adminVendors")
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val adminProducts: StateFlow<List<Product>> = isAdminAuthorized.flatMapLatest { admin ->
-        if (admin) repository.observeAllProductsAdmin(currentUserId) else flowOf(emptyList())
-    }.safeState(emptyList(), "adminProducts")
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val adminOrders: StateFlow<List<Order>> = isAdminAuthorized.flatMapLatest { admin ->
-        if (admin) repository.observeAllOrdersAdmin(currentUserId) else flowOf(emptyList())
-    }.safeState(emptyList(), "adminOrders")
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val adminVendorOrders: StateFlow<List<VendorOrder>> = isAdminAuthorized.flatMapLatest { admin ->
-        if (admin) repository.observeAllVendorOrdersAdmin(currentUserId) else flowOf(emptyList())
-    }.safeState(emptyList(), "adminVendorOrders")
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val adminPayouts: StateFlow<List<PayoutRequest>> = isAdminAuthorized.flatMapLatest { admin ->
-        if (admin) repository.observeAllPayoutsAdmin(currentUserId) else flowOf(emptyList())
-    }.safeState(emptyList(), "adminPayouts")
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val adminAuditLogs: StateFlow<List<AuditLog>> = isAdminAuthorized.flatMapLatest { admin ->
-        if (admin) repository.observeAuditLogsAdmin(currentUserId) else flowOf(emptyList())
-    }.safeState(emptyList(), "adminAuditLogs")
+    // Help & Support Tickets submitted by this user
+    val supportTickets: StateFlow<List<SupportTicket>> =
+        repository.observeSupportTickets(currentUserId).safeState(emptyList(), "supportTickets")
 
     init {
         val currentFirebaseUser = Firebase.auth.currentUser
         if (currentFirebaseUser != null) {
             viewModelScope.launch {
-                repository.ensureUserProfile(currentFirebaseUser)
+                repository.ensureUserProfile(currentFirebaseUser, pendingSignUpData)
+                if (pendingSignUpData != null && pendingSignUpData.city.isNotBlank()) {
+                    val cityLabel = listOf(pendingSignUpData.city, pendingSignUpData.province)
+                        .filter { it.isNotBlank() }
+                        .joinToString(", ")
+                    if (cityLabel.isNotBlank()) {
+                        themePreferences.setActiveCity(cityLabel)
+                    }
+                }
             }
         }
-    }
-
-    fun selectWorkspaceMode(mode: WorkspaceMode) {
-        if (mode == WorkspaceMode.ADMIN && !isAdminAuthorized.value) {
-            emitMessage("Admin access requires an authorized administrator account.")
-            return
-        }
-        _workspaceMode.value = mode
     }
 
     fun setDarkMode(enabled: Boolean) {
@@ -245,6 +204,14 @@ class ShopSphereViewModel(
 
     fun setActiveCity(city: String) {
         viewModelScope.launch { themePreferences.setActiveCity(city) }
+    }
+
+    fun setOrderAlerts(enabled: Boolean) {
+        viewModelScope.launch { themePreferences.setOrderAlerts(enabled) }
+    }
+
+    fun setPromoAlerts(enabled: Boolean) {
+        viewModelScope.launch { themePreferences.setPromoAlerts(enabled) }
     }
 
     fun watchProductReviews(productId: String) {
@@ -276,10 +243,70 @@ class ShopSphereViewModel(
         }
     }
 
-    // Customer Actions
-    fun updateProfile(name: String, phone: String) =
-        runAction("Profile updated") { repository.updateUserProfile(name, phone) }
+    // Profile & Settings Actions
+    fun updateProfile(
+        displayName: String,
+        phone: String,
+        city: String,
+        province: String,
+        bio: String,
+        gender: String,
+        dateOfBirth: String,
+        photoUrl: String? = null,
+        onSaved: () -> Unit = {}
+    ) = runAction("Profile updated successfully", onSuccess = onSaved) {
+        if (city.isNotBlank()) {
+            val formatted = listOf(city.trim(), province.trim()).filter { it.isNotBlank() }.joinToString(", ")
+            themePreferences.setActiveCity(formatted)
+        }
+        repository.updateUserProfile(
+            displayName = displayName,
+            phone = phone,
+            city = city,
+            province = province,
+            bio = bio,
+            gender = gender,
+            dateOfBirth = dateOfBirth,
+            photoUrl = photoUrl
+        )
+    }
 
+    fun updateProfilePhoto(photoDataUri: String) =
+        runAction("Profile photo updated") { repository.updateUserPhoto(photoDataUri) }
+
+    // Support Tickets
+    fun submitSupportTicket(
+        category: String,
+        subject: String,
+        message: String,
+        onSubmitted: () -> Unit = {}
+    ) = runAction("Support ticket submitted! Our team will respond soon.", onSuccess = onSubmitted) {
+        repository.submitSupportTicket(category, subject, message)
+    }
+
+    // Store Builder (Managed by future Seller & Admin Companion App)
+    fun buildStoreApplication(
+        storeName: String,
+        description: String,
+        city: String,
+        province: String,
+        category: String,
+        supportPhone: String,
+        logoData: String,
+        onSubmitted: () -> Unit = {}
+    ) = runAction("Store application created! Manage it in the upcoming Seller Companion App.", onSuccess = onSubmitted) {
+        repository.submitVendorApplication(
+            storeName = storeName,
+            description = description,
+            city = city,
+            province = province,
+            businessCategory = category,
+            supportPhone = supportPhone,
+            logoData = logoData
+        )
+    }
+
+    // Customer Shopping Actions
     fun addAddress(
         label: String,
         recipientName: String,
@@ -296,20 +323,6 @@ class ShopSphereViewModel(
     fun deleteAddress(addressId: String) =
         runAction("Address removed") { repository.deleteAddress(addressId) }
 
-    fun addToCart(product: Product, size: String, color: String, quantity: Int = 1) =
-        runAction("Added ${product.name} to bag") {
-            repository.addToCart(product, size, color, quantity)
-        }
-
-    fun updateCartQuantity(itemId: String, newQty: Int) =
-        runAction { repository.updateCartItemQuantity(itemId, newQty) }
-
-    fun toggleCartSelected(itemId: String, selected: Boolean) =
-        runAction { repository.toggleCartItemSelected(itemId, selected) }
-
-    fun removeCartItem(itemId: String) =
-        runAction("Removed from cart") { repository.removeCartItem(itemId) }
-
     fun toggleWishlist(product: Product, saved: Boolean) =
         runAction(if (saved) "Removed from wishlist" else "Saved to wishlist") {
             repository.toggleWishlist(product, saved)
@@ -323,26 +336,24 @@ class ShopSphereViewModel(
     fun placeOrder(
         selectedItems: List<CartItem>,
         address: Address,
-        paymentMethod: PaymentMethod,
         expressDelivery: Boolean,
         coupon: Coupon?,
-        onOrderCreated: (String) -> Unit
+        onOrderCreated: (OrderReceiptSnapshot) -> Unit
     ) {
         viewModelScope.launch {
             _busyAction.value = true
             val result = repository.placeMultiVendorOrder(
                 selectedItems = selectedItems,
                 address = address,
-                paymentMethod = paymentMethod,
                 expressDelivery = expressDelivery,
                 appliedCoupon = coupon,
                 settings = platformSettings.value
             )
             _busyAction.value = false
             result.fold(
-                onSuccess = { orderId ->
-                    emitMessage("Order placed! Split across ${selectedItems.map { it.vendorId }.distinct().size} vendor(s).")
-                    onOrderCreated(orderId)
+                onSuccess = { receipt ->
+                    emitMessage("Order placed! Receipt ${receipt.receiptNumber} & Tracking ${receipt.trackingNumber} generated.")
+                    onOrderCreated(receipt)
                 },
                 onFailure = { err ->
                     emitMessage(err.localizedMessage ?: "Checkout failed")
@@ -357,119 +368,7 @@ class ShopSphereViewModel(
     fun requestReturn(orderId: String, vendorOrderIds: List<String>) =
         runAction("Return request submitted") { repository.requestOrderReturn(orderId, vendorOrderIds) }
 
-    // Vendor Actions
-    fun applyAsVendor(
-        storeName: String,
-        description: String,
-        city: String,
-        province: String,
-        category: String
-    ) = runAction("Seller application submitted for admin review") {
-        repository.submitVendorApplication(storeName, description, city, province, category)
-    }
-
-    fun addVendorProduct(
-        vendor: Vendor,
-        name: String,
-        brand: String,
-        description: String,
-        material: String,
-        categoryId: String,
-        categoryName: String,
-        sku: String,
-        imageKey: String,
-        pricePkr: Double,
-        originalPricePkr: Double,
-        stock: Int,
-        sizes: List<String>,
-        colors: List<String>
-    ) = runAction(
-        if (isAdminAuthorized.value) "Product published live to catalog" else "Product submitted for admin approval"
-    ) {
-        repository.createVendorProduct(
-            vendor = vendor,
-            name = name,
-            brand = brand,
-            description = description,
-            material = material,
-            categoryId = categoryId,
-            categoryName = categoryName,
-            sku = sku,
-            imageKey = imageKey,
-            pricePkr = pricePkr,
-            originalPricePkr = originalPricePkr,
-            stock = stock,
-            sizes = sizes,
-            colors = colors,
-            asAdmin = isAdminAuthorized.value
-        )
-    }
-
-    fun updateProductStockPrice(productId: String, price: Double, originalPrice: Double, stock: Int) =
-        runAction("Inventory & pricing updated") {
-            repository.updateProductInventoryAndPrice(productId, price, originalPrice, stock)
-        }
-
-    fun advanceVendorOrder(vendorOrder: VendorOrder, nextStatus: OrderStatus, tracking: String?) =
-        runAction("Shipment updated to ${nextStatus.label}") {
-            repository.updateVendorOrderFulfillment(vendorOrder, nextStatus, tracking)
-        }
-
-    fun requestPayout(vendor: Vendor, amountPkr: Double, bankLabel: String) =
-        runAction("Payout request submitted for verification") {
-            repository.requestVendorPayout(vendor, amountPkr, bankLabel)
-        }
-
-    // Admin Actions
-    fun adminUpdateVendor(
-        vendor: Vendor,
-        status: VendorApplicationStatus,
-        commissionRate: Double,
-        rejectionReason: String? = null
-    ) = runAction("${vendor.storeName} marked ${status.label}") {
-        repository.adminUpdateVendorStatus(
-            vendor = vendor,
-            status = status.name,
-            active = status == VendorApplicationStatus.APPROVED,
-            commissionRate = commissionRate,
-            rejectionReason = rejectionReason
-        )
-    }
-
-    fun adminModerateProduct(product: Product, status: String, featured: Boolean) =
-        runAction("${product.name} updated ($status)") {
-            repository.adminModerateProduct(product, status, featured)
-        }
-
-    fun adminUpdateOrderStatus(order: Order, status: OrderStatus, paymentStatus: String) =
-        runAction("${order.orderNumber} updated to ${status.label}") {
-            repository.adminSyncOrderStatus(order, status, paymentStatus)
-        }
-
-    fun adminProcessPayout(payout: PayoutRequest, status: String, ref: String?, reason: String?) =
-        runAction("Payout ${status.lowercase()}") {
-            repository.adminProcessPayout(payout, status, ref, reason)
-        }
-
-    fun adminSaveSettings(
-        commissionRate: Double,
-        standardShipping: Double,
-        expressShipping: Double,
-        codEnabled: Boolean,
-        jazzCashEnabled: Boolean,
-        easypaisaEnabled: Boolean
-    ) = runAction("Platform settings saved") {
-        repository.adminSavePlatformSettings(
-            defaultCommissionRate = commissionRate,
-            standardShippingPkr = standardShipping,
-            expressShippingPkr = expressShipping,
-            codEnabled = codEnabled,
-            jazzCashEnabled = jazzCashEnabled,
-            easypaisaEnabled = easypaisaEnabled
-        )
-    }
-
-    fun seedDemoMarketplace() = runAction("ShopSphere catalog seeded to Firestore!") {
+    fun seedDemoMarketplace() = runAction("ShopSphere catalog loaded!") {
         repository.seedMarketplaceCatalog()
     }
 }

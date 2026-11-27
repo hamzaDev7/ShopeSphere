@@ -10,16 +10,21 @@ import com.example.data.model.Category
 import com.example.data.model.Coupon
 import com.example.data.model.LedgerEntry
 import com.example.data.model.Order
+import com.example.data.model.OrderReceiptSnapshot
 import com.example.data.model.OrderStatus
 import com.example.data.model.PaymentMethod
 import com.example.data.model.PayoutRequest
+import com.example.data.model.PendingSignUpData
 import com.example.data.model.PlatformSetting
 import com.example.data.model.Product
 import com.example.data.model.Review
+import com.example.data.model.SupportTicket
 import com.example.data.model.UserProfile
 import com.example.data.model.Vendor
 import com.example.data.model.VendorOrder
+import com.example.data.model.VendorShipmentReceipt
 import com.example.data.model.WishlistItem
+import com.example.data.model.formatDateTime
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
@@ -44,7 +49,7 @@ import kotlin.math.roundToInt
 class MarketplaceRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth
-) {
+) : CartRepository {
     constructor(context: Context) : this(
         FirebaseFirestore.getInstance(
             context.applicationContext.getString(R.string.firestore_database_id)
@@ -96,7 +101,10 @@ class MarketplaceRepository(
     // USER PROFILE & SESSION BOOTSTRAP
     // =========================================================================
 
-    suspend fun ensureUserProfile(user: FirebaseUser): Result<UserProfile> {
+    suspend fun ensureUserProfile(
+        user: FirebaseUser,
+        signUpData: PendingSignUpData? = null
+    ): Result<UserProfile> {
         val uid = user.uid
         val path = "users/$uid"
         return try {
@@ -107,16 +115,38 @@ class MarketplaceRepository(
                     UserProfile::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                 ) ?: UserProfile(uid = uid, displayName = user.displayName ?: "Shopper", email = user.email ?: "")
+                if (signUpData != null) {
+                    val mergeUpdates = mutableMapOf<String, Any>(
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                        "acceptedTerms" to signUpData.acceptedTerms
+                    )
+                    val cleanName = signUpData.displayName.trim().take(100)
+                    if (cleanName.isNotEmpty()) mergeUpdates["displayName"] = cleanName
+                    val cleanPhone = signUpData.phone.trim().take(30)
+                    if (cleanPhone.isNotEmpty()) mergeUpdates["phone"] = cleanPhone
+                    val cleanCity = signUpData.city.trim().take(80)
+                    if (cleanCity.isNotEmpty()) mergeUpdates["city"] = cleanCity
+                    val cleanProvince = signUpData.province.trim().take(80)
+                    if (cleanProvince.isNotEmpty()) mergeUpdates["province"] = cleanProvince
+                    docRef.update(mergeUpdates).await()
+                }
                 Result.success(existing)
             } else {
                 val initialRole = if (isBootstrapAdmin(user)) "ADMIN" else "CUSTOMER"
-                val displayName = (user.displayName?.takeIf { it.isNotBlank() } ?: "ShopSphere User").take(100)
+                val chosenName = signUpData?.displayName?.trim()?.takeIf { it.isNotBlank() }
+                    ?: user.displayName?.takeIf { it.isNotBlank() }
+                    ?: "ShopSphere User"
+                val displayName = chosenName.take(100)
                 val email = (user.email?.takeIf { it.isNotBlank() } ?: "$uid@shopsphere.pk").take(160)
                 val payload = mapOf<String, Any?>(
                     "uid" to uid,
                     "displayName" to displayName,
                     "email" to email,
+                    "phone" to signUpData?.phone?.trim()?.takeIf { it.isNotBlank() }?.take(30),
                     "photoUrl" to user.photoUrl?.toString()?.take(500),
+                    "city" to signUpData?.city?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                    "province" to signUpData?.province?.trim()?.takeIf { it.isNotBlank() }?.take(80),
+                    "acceptedTerms" to (signUpData?.acceptedTerms ?: true),
                     "role" to initialRole,
                     "accountStatus" to "ACTIVE",
                     "createdAt" to FieldValue.serverTimestamp(),
@@ -160,19 +190,34 @@ class MarketplaceRepository(
         )
     }
 
-    suspend fun updateUserProfile(displayName: String, phone: String): Result<Unit> {
+    suspend fun updateUserProfile(
+        displayName: String,
+        phone: String,
+        city: String = "",
+        province: String = "",
+        bio: String = "",
+        gender: String = "",
+        dateOfBirth: String = "",
+        photoUrl: String? = null
+    ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "users/$uid"
         return try {
             val cleanName = displayName.trim().take(100)
-            require(cleanName.isNotEmpty()) { "Name cannot be empty" }
-            val cleanPhone = phone.trim().take(30)
+            require(cleanName.isNotEmpty()) { "Full name cannot be empty" }
             val updates = mutableMapOf<String, Any>(
                 "displayName" to cleanName,
+                "phone" to phone.trim().take(30),
+                "city" to city.trim().take(80),
+                "province" to province.trim().take(80),
+                "bio" to bio.trim().take(240),
+                "gender" to gender.trim().take(30),
+                "dateOfBirth" to dateOfBirth.trim().take(24),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            if (cleanPhone.isNotEmpty()) {
-                updates["phone"] = cleanPhone
+            if (photoUrl != null) {
+                require(photoUrl.length <= 120000) { "Profile photo is too large" }
+                updates["photoUrl"] = photoUrl
             }
             db.collection("users").document(uid).update(updates).await()
             Result.success(Unit)
@@ -180,6 +225,69 @@ class MarketplaceRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateUserPhoto(photoDataUri: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "users/$uid"
+        return try {
+            require(photoDataUri.length <= 120000) { "Selected photo is too large" }
+            db.collection("users").document(uid).update(
+                mapOf(
+                    "photoUrl" to photoDataUri,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeSupportTickets(uid: String): Flow<List<SupportTicket>> =
+        observeQuery<SupportTicket>(
+            query = db.collection("users").document(uid).collection("supportTickets"),
+            path = "users/$uid/supportTickets",
+            expectedUid = uid
+        ).map { list -> list.sortedByDescending { it.createdAt ?: Timestamp(0, 0) } }
+
+    suspend fun submitSupportTicket(
+        category: String,
+        subject: String,
+        message: String
+    ): Result<Unit> {
+        val uid = requireUserId()
+        val email = (auth.currentUser?.email?.takeIf { it.isNotBlank() } ?: "$uid@shopsphere.pk").take(160)
+        val ticketId = "tkt_${UUID.randomUUID().toString().take(8)}"
+        val path = "users/$uid/supportTickets/$ticketId"
+        return try {
+            val cleanCat = category.trim().take(60)
+            val cleanSubject = subject.trim().take(140)
+            val cleanMsg = message.trim().take(1500)
+            require(cleanSubject.length >= 3) { "Subject must be at least 3 characters" }
+            require(cleanMsg.length >= 5) { "Please describe your issue (at least 5 characters)" }
+            val payload = mapOf(
+                "userId" to uid,
+                "userEmail" to email,
+                "category" to cleanCat,
+                "subject" to cleanSubject,
+                "message" to cleanMsg,
+                "status" to "OPEN",
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("users").document(uid).collection("supportTickets").document(ticketId)
+                .set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
             Result.failure(e)
         }
     }
@@ -269,7 +377,7 @@ class MarketplaceRepository(
             expectedUid = uid
         ).map { list -> list.sortedByDescending { it.defaultAddress } }
 
-    fun observeCart(uid: String): Flow<List<CartItem>> =
+    override fun observeCart(uid: String): Flow<List<CartItem>> =
         observeQuery<CartItem>(
             query = db.collection("users").document(uid).collection("cartItems"),
             path = "users/$uid/cartItems",
@@ -351,11 +459,11 @@ class MarketplaceRepository(
         }
     }
 
-    suspend fun addToCart(
+    override suspend fun addToCart(
         product: Product,
         selectedSize: String,
         selectedColor: String,
-        quantity: Int = 1
+        quantity: Int
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required"))
         val safeKey = "${product.id}_${selectedSize}_${selectedColor}"
@@ -406,7 +514,7 @@ class MarketplaceRepository(
         }
     }
 
-    suspend fun updateCartItemQuantity(itemId: String, newQuantity: Int): Result<Unit> {
+    override suspend fun updateCartItemQuantity(itemId: String, newQuantity: Int): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required"))
         val path = "users/$uid/cartItems/$itemId"
         return try {
@@ -430,7 +538,7 @@ class MarketplaceRepository(
         }
     }
 
-    suspend fun toggleCartItemSelected(itemId: String, selected: Boolean): Result<Unit> {
+    override suspend fun toggleCartItemSelected(itemId: String, selected: Boolean): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required"))
         val path = "users/$uid/cartItems/$itemId"
         return try {
@@ -450,7 +558,30 @@ class MarketplaceRepository(
         }
     }
 
-    suspend fun removeCartItem(itemId: String): Result<Unit> {
+    override suspend fun setAllCartItemsSelected(itemIds: List<String>, selected: Boolean): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required"))
+        val path = "users/$uid/cartItems"
+        if (itemIds.isEmpty()) return Result.success(Unit)
+        return try {
+            val batch = db.batch()
+            val col = db.collection("users").document(uid).collection("cartItems")
+            itemIds.forEach { id ->
+                batch.update(
+                    col.document(id),
+                    mapOf("selected" to selected, "updatedAt" to FieldValue.serverTimestamp())
+                )
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun removeCartItem(itemId: String): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required"))
         val path = "users/$uid/cartItems/$itemId"
         return try {
@@ -460,6 +591,60 @@ class MarketplaceRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun removeCartItems(itemIds: List<String>): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required"))
+        val path = "users/$uid/cartItems"
+        if (itemIds.isEmpty()) return Result.success(Unit)
+        return try {
+            val batch = db.batch()
+            val col = db.collection("users").document(uid).collection("cartItems")
+            itemIds.forEach { id -> batch.delete(col.document(id)) }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun restoreCartItem(item: CartItem): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required"))
+        val safeKey = item.id.ifBlank {
+            "${item.productId}_${item.selectedSize}_${item.selectedColor}"
+                .replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+                .take(100)
+        }
+        val path = "users/$uid/cartItems/$safeKey"
+        return try {
+            val payload = mapOf(
+                "productId" to item.productId,
+                "vendorId" to item.vendorId,
+                "vendorOwnerUid" to item.vendorOwnerUid,
+                "vendorName" to item.vendorName.take(100),
+                "productName" to item.productName.take(160),
+                "imageKey" to item.imageKey.take(500),
+                "unitPricePkr" to item.unitPricePkr,
+                "originalPricePkr" to maxOf(item.originalPricePkr, item.unitPricePkr),
+                "quantity" to item.quantity.toInt().coerceIn(1, 99),
+                "selectedSize" to item.selectedSize.take(30),
+                "selectedColor" to item.selectedColor.take(40),
+                "selected" to item.selected,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("users").document(uid).collection("cartItems").document(safeKey)
+                .set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
             Result.failure(e)
         }
     }
@@ -528,21 +713,26 @@ class MarketplaceRepository(
     suspend fun placeMultiVendorOrder(
         selectedItems: List<CartItem>,
         address: Address,
-        paymentMethod: PaymentMethod,
         expressDelivery: Boolean,
         appliedCoupon: Coupon?,
         settings: PlatformSetting
-    ): Result<String> {
+    ): Result<OrderReceiptSnapshot> {
         val uid = requireUserId()
         val customerName = (auth.currentUser?.displayName?.takeIf { it.isNotBlank() } ?: address.recipientName).take(100)
+        val recipientName = address.recipientName.trim().ifBlank { customerName }.take(100)
+        val recipientPhone = address.phone.trim().take(30)
         val orderId = "ord_${UUID.randomUUID().toString().take(10)}"
-        val orderNumber = "SS-${(100000..999999).random()}"
+        val numericCode = (100000..999999).random()
+        val orderNumber = "SS-$numericCode"
+        val receiptNumber = "RCP-$numericCode"
+        val masterTrackingNumber = "TRK-PK-$numericCode"
         val path = "orders/$orderId"
 
         return try {
             require(selectedItems.isNotEmpty()) { "Select at least one cart item to checkout" }
             val groupedByVendor = selectedItems.groupBy { it.vendorId }
             val perVendorShipping = if (expressDelivery) settings.expressShippingPkr else settings.standardShippingPkr
+            var generatedReceipt: OrderReceiptSnapshot? = null
 
             db.runTransaction { tx ->
                 // 1. Read & verify live product stock + prices
@@ -573,7 +763,7 @@ class MarketplaceRepository(
                     vendorRates[vendorId] = rate.coerceIn(0.0, 50.0)
                 }
 
-                // 3. Authoritative totals calculation
+                // 3. Authoritative totals calculation (COD only)
                 val subtotalByItem = selectedItems.associate { item ->
                     val livePrice = liveProducts[item.productId]?.getDouble("pricePkr") ?: item.unitPricePkr
                     item.id to (livePrice * item.quantity)
@@ -582,7 +772,8 @@ class MarketplaceRepository(
                 val totalDiscount = appliedCoupon?.calculateDiscount(itemSubtotal) ?: 0.0
                 val totalShipping = perVendorShipping * groupedByVendor.size
                 val grandTotal = (itemSubtotal - totalDiscount + totalShipping).coerceAtLeast(0.0)
-                val paymentStatus = if (paymentMethod == PaymentMethod.COD) "PENDING_COD" else "PENDING_VERIFICATION"
+                val paymentMethod = PaymentMethod.COD
+                val paymentStatus = "PENDING_COD"
 
                 // 4. Decrement live product stock atomically
                 val qtyByProduct = selectedItems.groupBy { it.productId }
@@ -600,12 +791,17 @@ class MarketplaceRepository(
                     )
                 }
 
-                // 5. Create Parent Order
+                // 5. Create Parent Order with Receipt & Tracking ID
                 val firstItem = selectedItems.first()
+                val totalItemCount = selectedItems.sumOf { it.quantity }.toInt()
                 val parentPayload = mapOf<String, Any?>(
                     "orderNumber" to orderNumber,
+                    "receiptNumber" to receiptNumber,
+                    "trackingNumber" to masterTrackingNumber,
                     "customerId" to uid,
                     "customerName" to customerName,
+                    "recipientName" to recipientName,
+                    "recipientPhone" to recipientPhone.takeIf { it.length >= 5 },
                     "itemSubtotalPkr" to itemSubtotal,
                     "discountTotalPkr" to totalDiscount,
                     "shippingTotalPkr" to totalShipping,
@@ -619,7 +815,7 @@ class MarketplaceRepository(
                     "paymentStatus" to paymentStatus,
                     "orderStatus" to OrderStatus.PENDING_CONFIRMATION.name,
                     "vendorCount" to groupedByVendor.size,
-                    "itemCount" to selectedItems.sumOf { it.quantity }.toInt(),
+                    "itemCount" to totalItemCount,
                     "primaryItemName" to firstItem.productName.take(160),
                     "primaryItemImageKey" to firstItem.imageKey.take(500),
                     "createdAt" to FieldValue.serverTimestamp(),
@@ -629,10 +825,12 @@ class MarketplaceRepository(
 
                 // 6. Split into independent Child Vendor Orders + Immutable Ledger Entries
                 var vendorIdx = 0
+                val shipmentReceipts = mutableListOf<VendorShipmentReceipt>()
                 for ((vendorId, vendorItems) in groupedByVendor) {
                     vendorIdx += 1
                     val vendorOrderId = "${orderId}_v$vendorIdx"
                     val ledgerId = "led_${vendorOrderId}"
+                    val subTrackingNumber = "$masterTrackingNumber-V$vendorIdx"
                     val vSubtotal = vendorItems.sumOf { subtotalByItem[it.id] ?: it.lineTotalPkr }
                     val vDiscount = if (itemSubtotal > 0.0) {
                         ((vSubtotal / itemSubtotal) * totalDiscount).roundToInt().toDouble()
@@ -642,6 +840,7 @@ class MarketplaceRepository(
                     val commission = ((commissionable * rate) / 100.0).roundToInt().toDouble()
                     val vendorNet = (commissionable - commission).coerceAtLeast(0.0)
                     val lead = vendorItems.first()
+                    val vItemCount = vendorItems.sumOf { it.quantity }.toInt()
                     val summary = vendorItems.joinToString(", ") {
                         "${it.quantity}x ${it.productName} (${it.selectedSize})"
                     }.take(400)
@@ -655,7 +854,7 @@ class MarketplaceRepository(
                         "vendorOwnerUid" to lead.vendorOwnerUid,
                         "vendorName" to lead.vendorName.take(80),
                         "itemsSummary" to summary,
-                        "itemCount" to vendorItems.sumOf { it.quantity }.toInt(),
+                        "itemCount" to vItemCount,
                         "primaryItemName" to lead.productName.take(160),
                         "primaryItemImageKey" to lead.imageKey.take(500),
                         "subtotalPkr" to vSubtotal,
@@ -665,6 +864,7 @@ class MarketplaceRepository(
                         "commissionPkr" to commission,
                         "vendorNetPkr" to vendorNet,
                         "fulfillmentStatus" to OrderStatus.PENDING_CONFIRMATION.name,
+                        "trackingNumber" to subTrackingNumber,
                         "shippingCity" to address.city.take(80),
                         "paymentMethod" to paymentMethod.name,
                         "createdAt" to FieldValue.serverTimestamp(),
@@ -685,15 +885,48 @@ class MarketplaceRepository(
                         "createdAt" to FieldValue.serverTimestamp()
                     )
                     tx.set(db.collection("ledgerEntries").document(ledgerId), ledgerPayload)
+
+                    shipmentReceipts += VendorShipmentReceipt(
+                        vendorOrderId = vendorOrderId,
+                        vendorName = lead.vendorName,
+                        trackingNumber = subTrackingNumber,
+                        itemsSummary = summary,
+                        itemCount = vItemCount,
+                        subtotalPkr = vSubtotal,
+                        shippingFeePkr = perVendorShipping
+                    )
                 }
 
                 // 7. Remove purchased items from user cart
                 for (item in selectedItems) {
                     tx.delete(db.collection("users").document(uid).collection("cartItems").document(item.id))
                 }
+
+                generatedReceipt = OrderReceiptSnapshot(
+                    orderId = orderId,
+                    orderNumber = orderNumber,
+                    receiptNumber = receiptNumber,
+                    trackingNumber = masterTrackingNumber,
+                    recipientName = recipientName,
+                    recipientPhone = recipientPhone,
+                    shippingLabel = address.label,
+                    shippingAddressLine = address.formattedLine,
+                    shippingCity = address.city,
+                    paymentMethodLabel = PaymentMethod.COD.label,
+                    itemSubtotalPkr = itemSubtotal,
+                    discountTotalPkr = totalDiscount,
+                    shippingTotalPkr = totalShipping,
+                    grandTotalPkr = grandTotal,
+                    couponCode = appliedCoupon?.code.orEmpty(),
+                    itemCount = totalItemCount,
+                    placedAtLabel = formatDateTime(null),
+                    shipments = shipmentReceipts
+                )
             }.await()
 
-            Result.success(orderId)
+            val receipt = generatedReceipt
+                ?: return Result.failure(IllegalStateException("Order receipt could not be generated"))
+            Result.success(receipt)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -808,7 +1041,9 @@ class MarketplaceRepository(
         description: String,
         city: String,
         province: String,
-        businessCategory: String
+        businessCategory: String,
+        supportPhone: String = "",
+        logoData: String = ""
     ): Result<Unit> {
         val uid = requireUserId()
         val ownerName = (auth.currentUser?.displayName?.takeIf { it.isNotBlank() } ?: "Seller").take(100)
@@ -820,7 +1055,7 @@ class MarketplaceRepository(
             require(cleanStore.length >= 2) { "Store name must be at least 2 characters" }
             require(cleanDesc.length >= 5) { "Store description must be at least 5 characters" }
             val slug = cleanStore.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifEmpty { vendorId }
-            val payload = mapOf(
+            val payload = mapOf<String, Any?>(
                 "ownerUid" to uid,
                 "ownerName" to ownerName,
                 "storeName" to cleanStore,
@@ -829,6 +1064,8 @@ class MarketplaceRepository(
                 "city" to city.trim().take(80),
                 "province" to province.trim().take(80),
                 "businessCategory" to businessCategory.trim().take(80),
+                "supportPhone" to supportPhone.trim().takeIf { it.isNotBlank() }?.take(30),
+                "logoData" to logoData.takeIf { it.isNotBlank() && it.length <= 120000 },
                 "applicationStatus" to "SUBMITTED",
                 "active" to false,
                 "featured" to false,
@@ -836,7 +1073,7 @@ class MarketplaceRepository(
                 "rating" to 5.0,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
-            )
+            ).filterValues { it != null }
             db.collection("vendors").document(vendorId).set(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {

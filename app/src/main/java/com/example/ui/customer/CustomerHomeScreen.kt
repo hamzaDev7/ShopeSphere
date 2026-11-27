@@ -550,6 +550,7 @@ fun CatalogScreen(
     products: List<Product>,
     initialCategoryId: String?,
     wishlistProductIds: Set<String>,
+    onBack: () -> Unit,
     onProductClick: (Product) -> Unit,
     onWishlistToggle: (Product, Boolean) -> Unit,
     onQuickAdd: (Product) -> Unit
@@ -587,12 +588,35 @@ fun CatalogScreen(
     ) {
         item {
             Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
-                Text(
-                    text = "Categories & Search",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.testTag("catalog_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back to Home",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        text = "Categories & Search",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
                 Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
                     value = searchQuery,
@@ -718,37 +742,28 @@ fun VendorStorefrontScreen(
         products.filter { it.vendorId == vendor.id }
     }
 
-    LazyColumn(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(bottom = 28.dp)
+            .background(MaterialTheme.colorScheme.background)
     ) {
-        item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(EmeraldDeep, MaterialTheme.colorScheme.background)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 28.dp)
+        ) {
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(EmeraldDeep, MaterialTheme.colorScheme.background)
+                            )
                         )
-                    )
-                    .padding(20.dp)
-            ) {
-                Column {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.2f))
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back",
-                            tint = Color.White
-                        )
-                    }
-                    Spacer(Modifier.height(14.dp))
+                        .padding(20.dp)
+                ) {
+                    Column {
+                        Spacer(Modifier.height(54.dp))
                     Card(
                         shape = RoundedCornerShape(22.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -849,6 +864,29 @@ fun VendorStorefrontScreen(
                     }
                     if (rowItems.size == 1) Spacer(Modifier.weight(1f))
                 }
+            }
+        }
+        }
+
+        // Pinned Floating Back Button (always visible while browsing store products)
+        Surface(
+            shape = CircleShape,
+            color = EmeraldDeep.copy(alpha = 0.85f),
+            shadowElevation = 4.dp,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .size(48.dp)
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.testTag("vendor_storefront_back")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Go Back",
+                    tint = Color.White
+                )
             }
         }
     }

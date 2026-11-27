@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.ReceiptLong
@@ -35,7 +36,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,7 +48,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -67,7 +73,9 @@ import com.example.ui.viewmodel.UiState
 fun CustomerOrdersScreen(
     ordersState: UiState<List<Order>>,
     vendorOrders: List<VendorOrder>,
+    onBack: () -> Unit,
     onOrderClick: (Order) -> Unit,
+    onViewReceipt: (Order) -> Unit,
     onExploreCatalog: () -> Unit
 ) {
     val extended = ShopSphereThemeTokens.extended
@@ -77,17 +85,36 @@ fun CustomerOrdersScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
-            Text(
-                text = "My Orders",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = "Track multi-vendor shipments and order receipts",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("orders_back_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Go Back"
+                )
+            }
+            Spacer(Modifier.width(4.dp))
+            Column {
+                Text(
+                    text = "My Orders",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Track parcels, tracking IDs & digital receipts",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
 
         when (ordersState) {
@@ -100,7 +127,7 @@ fun CustomerOrdersScreen(
                         EmptyStateView(
                             icon = Icons.Rounded.ReceiptLong,
                             title = "No orders placed yet",
-                            subtitle = "When you purchase from ShopSphere vendors, your live parcel tracking timeline will appear here.",
+                            subtitle = "When you purchase from ShopSphere vendors, your receipt and live parcel tracking ID will appear here.",
                             ctaLabel = "Start Shopping",
                             onCtaClick = onExploreCatalog
                         )
@@ -159,17 +186,54 @@ fun CustomerOrdersScreen(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
-                                                text = "${order.itemCount} item(s) • ${order.vendorCount} vendor shipment(s)",
+                                                text = "${order.itemCount} item(s) • ${order.vendorCount} shipment(s)",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                             Spacer(Modifier.height(4.dp))
                                             Text(
-                                                text = "${formatPkr(order.grandTotalPkr)} • ${order.parsedPayment.label}",
+                                                text = "${formatPkr(order.grandTotalPkr)} • Cash on Delivery",
                                                 style = MaterialTheme.typography.titleSmall,
                                                 fontWeight = FontWeight.Bold,
                                                 color = MaterialTheme.colorScheme.primary
                                             )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(10.dp))
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                                    Spacer(Modifier.height(6.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.LocalShipping,
+                                                contentDescription = null,
+                                                tint = extended.coralAccent,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Spacer(Modifier.width(5.dp))
+                                            Text(
+                                                text = order.effectiveTrackingNumber,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontFamily = FontFamily.Monospace,
+                                                color = extended.coralAccent,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                        TextButton(
+                                            onClick = { onViewReceipt(order) },
+                                            modifier = Modifier.testTag("order_view_receipt_${order.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.ReceiptLong,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Receipt", fontWeight = FontWeight.Bold)
                                         }
                                     }
                                 }
@@ -188,39 +252,53 @@ fun TrackOrderScreen(
     vendorOrders: List<VendorOrder>,
     onBack: () -> Unit,
     onGoHome: () -> Unit,
+    onViewReceipt: () -> Unit,
+    onCopiedMessage: (String) -> Unit,
     onCancelOrder: () -> Unit,
     onRequestReturn: () -> Unit
 ) {
     val extended = ShopSphereThemeTokens.extended
+    val clipboard = LocalClipboardManager.current
     val subOrders = remember(vendorOrders, order.id) {
         vendorOrders.filter { it.parentOrderId == order.id }
     }
     var selectedShipmentId by remember(subOrders) { mutableStateOf(subOrders.firstOrNull()?.id) }
     val activeShipment = subOrders.firstOrNull { it.id == selectedShipmentId } ?: subOrders.firstOrNull()
     val effectiveStatus = activeShipment?.parsedStatus ?: order.parsedStatus
+    val activeTrackingId = activeShipment?.trackingNumber?.takeIf { it.isNotBlank() } ?: order.effectiveTrackingNumber
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // Header matching Track Order mockup
+        // Header with Back & Home buttons
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("track_order_back")
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Go Back")
             }
             Text(
                 text = "Track Order",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
-            IconButton(onClick = onGoHome) {
+            IconButton(
+                onClick = onGoHome,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("track_order_home")
+            ) {
                 Icon(Icons.Rounded.Home, contentDescription = "Home")
             }
         }
@@ -229,72 +307,123 @@ fun TrackOrderScreen(
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Product & Order Hero Card matching mockup
+            // Product & Order Hero Card with Tracking ID & Copy Button
             item {
                 Card(
                     shape = RoundedCornerShape(22.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        ProductImage(
-                            imageKey = activeShipment?.primaryItemImageKey ?: order.primaryItemImageKey,
-                            contentDescription = order.primaryItemName,
-                            modifier = Modifier
-                                .size(92.dp)
-                                .clip(RoundedCornerShape(18.dp))
-                        )
-                        Spacer(Modifier.width(16.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = activeShipment?.primaryItemName ?: order.primaryItemName,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ProductImage(
+                                imageKey = activeShipment?.primaryItemImageKey ?: order.primaryItemImageKey,
+                                contentDescription = order.primaryItemName,
+                                modifier = Modifier
+                                    .size(88.dp)
+                                    .clip(RoundedCornerShape(18.dp))
                             )
-                            Spacer(Modifier.height(4.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Spacer(Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = formatPkr(activeShipment?.subtotalPkr ?: order.grandTotalPkr),
+                                    text = activeShipment?.primaryItemName ?: order.primaryItemName,
                                     style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.ExtraBold
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                                Spacer(Modifier.width(10.dp))
+                                Spacer(Modifier.height(4.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = formatPkr(activeShipment?.subtotalPkr ?: order.grandTotalPkr),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        text = "Qty: ${activeShipment?.itemCount ?: order.itemCount}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Spacer(Modifier.height(4.dp))
                                 Text(
-                                    text = "Qty: ${activeShipment?.itemCount ?: order.itemCount}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    text = "${order.orderNumber} • Cash on Delivery",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = extended.success,
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = "${order.orderNumber} • ${order.parsedPayment.label}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = extended.success,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            if (activeShipment != null && activeShipment.trackingNumber.isNotBlank()) {
-                                Spacer(Modifier.height(4.dp))
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = extended.coralSoft,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
                                         imageVector = Icons.Rounded.LocalShipping,
                                         contentDescription = null,
                                         tint = extended.coralAccent,
-                                        modifier = Modifier.size(14.dp)
+                                        modifier = Modifier.size(18.dp)
                                     )
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(
-                                        text = "Tracking: ${activeShipment.trackingNumber}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = extended.coralAccent,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Column {
+                                        Text(
+                                            text = "Tracking ID",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = activeTrackingId,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = extended.coralAccent,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    }
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = {
+                                            clipboard.setText(AnnotatedString(activeTrackingId))
+                                            onCopiedMessage("Tracking ID $activeTrackingId copied")
+                                        },
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .testTag("track_copy_id_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ContentCopy,
+                                            contentDescription = "Copy Tracking ID",
+                                            tint = extended.coralAccent,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = onViewReceipt,
+                                        modifier = Modifier.testTag("track_view_receipt_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ReceiptLong,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Receipt", fontWeight = FontWeight.Bold)
+                                    }
                                 }
                             }
                         }
@@ -332,7 +461,7 @@ fun TrackOrderScreen(
                 }
             }
 
-            // Visual Order Tracking Timeline (matching Track Order mockup!)
+            // Visual Order Tracking Timeline
             item {
                 Card(
                     shape = RoundedCornerShape(22.dp),
@@ -340,7 +469,7 @@ fun TrackOrderScreen(
                 ) {
                     Column(modifier = Modifier.padding(20.dp)) {
                         Text(
-                            text = "Track Order",
+                            text = "Shipment Progress",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold
                         )
@@ -368,7 +497,25 @@ fun TrackOrderScreen(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
                     Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Delivery & Invoice Summary", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Delivery & Receipt Summary", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = order.effectiveReceiptNumber,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Text(
+                            text = "Recipient: ${order.effectiveRecipientName}${if (order.recipientPhone.isNotBlank()) " • ${order.recipientPhone}" else ""}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                         Text(
                             text = "${order.shippingLabel}: ${order.shippingAddressLine}",
                             style = MaterialTheme.typography.bodySmall,
@@ -380,7 +527,7 @@ fun TrackOrderScreen(
                         if (order.discountTotalPkr > 0) {
                             InvoiceRow("Discount", "-${formatPkr(order.discountTotalPkr)}")
                         }
-                        InvoiceRow("Grand Total", formatPkr(order.grandTotalPkr), bold = true)
+                        InvoiceRow("Cash Due on Delivery (COD)", formatPkr(order.grandTotalPkr), bold = true)
                     }
                 }
             }

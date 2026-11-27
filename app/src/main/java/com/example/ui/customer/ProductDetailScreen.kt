@@ -157,104 +157,48 @@ fun ProductDetailScreen(
             }
         }
     ) { innerPadding ->
-        LazyColumn(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
-            contentPadding = PaddingValues(bottom = 24.dp)
+                .padding(innerPadding)
         ) {
-            // Dramatic Editorial Dark-Framed Product Showcase (inspired by Urban Denim mockup)
-            item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(380.dp)
-                        .clip(RoundedCornerShape(bottomStart = 42.dp))
-                        .background(Color(0xFF141819))
-                ) {
-                    ProductImage(
-                        imageKey = product.imageKey,
-                        contentDescription = product.name,
-                        modifier = Modifier.fillMaxSize()
-                    )
-
-                    // Floating top bar
-                    Row(
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 24.dp)
+            ) {
+                // Dramatic Editorial Dark-Framed Product Showcase (inspired by Urban Denim mockup)
+                item {
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .statusBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                            .height(380.dp)
+                            .clip(RoundedCornerShape(bottomStart = 42.dp))
+                            .background(Color(0xFF141819))
                     ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = Color.Black.copy(alpha = 0.45f),
-                            modifier = Modifier.size(44.dp)
-                        ) {
-                            IconButton(
-                                onClick = onBack,
-                                modifier = Modifier.testTag("product_detail_back")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = "Back",
-                                    tint = Color.White
-                                )
-                            }
-                        }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = Color.Black.copy(alpha = 0.45f),
-                                modifier = Modifier.size(44.dp)
-                            ) {
-                                IconButton(onClick = onCartClick) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.ShoppingBag,
-                                        contentDescription = "Open Cart",
-                                        tint = Color.White
-                                    )
-                                }
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = Color.Black.copy(alpha = 0.45f),
-                                modifier = Modifier.size(44.dp)
-                            ) {
-                                IconButton(
-                                    onClick = onWishlistToggle,
-                                    modifier = Modifier.testTag("product_detail_wishlist")
-                                ) {
-                                    Icon(
-                                        imageVector = if (isWishlisted) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
-                                        contentDescription = "Toggle Wishlist",
-                                        tint = if (isWishlisted) extended.coralAccent else Color.White
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // Bottom-left stock & discount badge
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(20.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (product.discountPercent > 0) {
-                            DiscountBadge(percent = product.discountPercent)
-                        }
-                        StatusPill(
-                            label = if (product.stock > 0L) "${product.stock} in stock" else "Out of stock",
-                            containerColor = if (product.stock > 10L) extended.successSoft else extended.warningSoft,
-                            contentColor = if (product.stock > 10L) extended.success else extended.warning
+                        ProductImage(
+                            imageKey = product.imageKey,
+                            contentDescription = product.name,
+                            modifier = Modifier.fillMaxSize()
                         )
+
+                        // Bottom-left stock & discount badge
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (product.discountPercent > 0) {
+                                DiscountBadge(percent = product.discountPercent)
+                            }
+                            StatusPill(
+                                label = if (product.stock > 0L) "${product.stock} in stock" else "Out of stock",
+                                containerColor = if (product.stock > 10L) extended.successSoft else extended.warningSoft,
+                                contentColor = if (product.stock > 10L) extended.success else extended.warning
+                            )
+                        }
                     }
                 }
-            }
 
             // Title, Price & Variant Selectors
             item {
@@ -389,7 +333,7 @@ fun ProductDetailScreen(
                     SpecDetailRow(
                         icon = Icons.Rounded.LocalShipping,
                         title = "Nationwide Shipping",
-                        detail = "2–4 business days across Pakistan • Cash on Delivery, JazzCash & Easypaisa"
+                        detail = "2–4 business days across Pakistan • Cash on Delivery (COD) with Instant Receipt & Tracking ID"
                     )
 
                     Spacer(Modifier.height(18.dp))
@@ -526,6 +470,70 @@ fun ProductDetailScreen(
                                 text = rev.comment,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+            }
+
+            // Pinned Floating Top Action Bar (stays visible while scrolling)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.52f),
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("product_detail_back")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Go Back",
+                            tint = Color.White
+                        )
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color.Black.copy(alpha = 0.52f),
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        IconButton(
+                            onClick = onCartClick,
+                            modifier = Modifier.testTag("product_detail_cart")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ShoppingBag,
+                                contentDescription = "Open Cart",
+                                tint = Color.White
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color.Black.copy(alpha = 0.52f),
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        IconButton(
+                            onClick = onWishlistToggle,
+                            modifier = Modifier.testTag("product_detail_wishlist")
+                        ) {
+                            Icon(
+                                imageVector = if (isWishlisted) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
+                                contentDescription = "Toggle Wishlist",
+                                tint = if (isWishlisted) extended.coralAccent else Color.White
                             )
                         }
                     }

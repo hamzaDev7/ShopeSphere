@@ -101,6 +101,12 @@ data class UserProfile(
     val email: String = "",
     val phone: String = "",
     val photoUrl: String = "",
+    val city: String = "",
+    val province: String = "",
+    val bio: String = "",
+    val gender: String = "",
+    val dateOfBirth: String = "",
+    val acceptedTerms: Boolean = true,
     val role: String = "CUSTOMER",
     val accountStatus: String = "ACTIVE",
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -108,6 +114,29 @@ data class UserProfile(
 ) {
     val parsedRole: UserRole get() = UserRole.fromRaw(role)
 }
+
+data class PendingSignUpData(
+    val displayName: String = "",
+    val phone: String = "",
+    val city: String = "",
+    val province: String = "",
+    val acceptedTerms: Boolean = true
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SupportTicket(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val userEmail: String = "",
+    val category: String = "General",
+    val subject: String = "",
+    val message: String = "",
+    val status: String = "OPEN",
+    val adminReply: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
 
 @Keep
 @IgnoreExtraProperties
@@ -178,6 +207,8 @@ data class Vendor(
     val featured: Boolean = false,
     val commissionRate: Double = 10.0,
     val rating: Double = 4.8,
+    val supportPhone: String = "",
+    val logoData: String = "",
     val rejectionReason: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -271,8 +302,12 @@ data class WishlistItem(
 data class Order(
     @DocumentId val id: String = "",
     val orderNumber: String = "",
+    val receiptNumber: String = "",
+    val trackingNumber: String = "",
     val customerId: String = "",
     val customerName: String = "",
+    val recipientName: String = "",
+    val recipientPhone: String = "",
     val itemSubtotalPkr: Double = 0.0,
     val discountTotalPkr: Double = 0.0,
     val shippingTotalPkr: Double = 0.0,
@@ -294,7 +329,41 @@ data class Order(
 ) {
     val parsedStatus: OrderStatus get() = OrderStatus.fromRaw(orderStatus)
     val parsedPayment: PaymentMethod get() = PaymentMethod.fromRaw(paymentMethod)
+    val effectiveReceiptNumber: String get() = receiptNumber.ifBlank { "RCP-${orderNumber.removePrefix("SS-")}" }
+    val effectiveTrackingNumber: String get() = trackingNumber.ifBlank { "TRK-PK-${orderNumber.removePrefix("SS-")}" }
+    val effectiveRecipientName: String get() = recipientName.ifBlank { customerName }
 }
+
+data class VendorShipmentReceipt(
+    val vendorOrderId: String,
+    val vendorName: String,
+    val trackingNumber: String,
+    val itemsSummary: String,
+    val itemCount: Int,
+    val subtotalPkr: Double,
+    val shippingFeePkr: Double
+)
+
+data class OrderReceiptSnapshot(
+    val orderId: String,
+    val orderNumber: String,
+    val receiptNumber: String,
+    val trackingNumber: String,
+    val recipientName: String,
+    val recipientPhone: String,
+    val shippingLabel: String,
+    val shippingAddressLine: String,
+    val shippingCity: String,
+    val paymentMethodLabel: String,
+    val itemSubtotalPkr: Double,
+    val discountTotalPkr: Double,
+    val shippingTotalPkr: Double,
+    val grandTotalPkr: Double,
+    val couponCode: String,
+    val itemCount: Int,
+    val placedAtLabel: String,
+    val shipments: List<VendorShipmentReceipt>
+)
 
 @Keep
 @IgnoreExtraProperties

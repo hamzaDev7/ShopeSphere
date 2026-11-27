@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.LocalOffer
 import androidx.compose.material.icons.rounded.LocalShipping
@@ -57,10 +58,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.Address
@@ -70,287 +73,399 @@ import com.example.data.model.PaymentMethod
 import com.example.data.model.PlatformSetting
 import com.example.data.model.formatPkr
 import com.example.ui.components.EmptyStateView
+import com.example.ui.components.ErrorStateView
+import com.example.ui.components.LoadingStateView
 import com.example.ui.components.ProductImage
 import com.example.ui.theme.ShopSphereThemeTokens
+import com.example.ui.viewmodel.CartUiState
 
 @Composable
 fun CartScreen(
-    cartItems: List<CartItem>,
+    cartState: CartUiState,
     coupons: List<Coupon>,
-    settings: PlatformSetting,
-    onUpdateQuantity: (String, Int) -> Unit,
-    onToggleSelected: (String, Boolean) -> Unit,
+    onBack: () -> Unit,
+    onIncrementQuantity: (String) -> Unit,
+    onDecrementQuantity: (String) -> Unit,
+    onToggleSelected: (String) -> Unit,
+    onToggleSelectAll: () -> Unit,
     onRemoveItem: (String) -> Unit,
+    onClearCart: () -> Unit,
+    onApplyCoupon: (String, List<Coupon>) -> Unit,
+    onClearCoupon: () -> Unit,
+    onClearCouponError: () -> Unit,
     onProceedToCheckout: (Coupon?) -> Unit,
     onExploreCatalog: () -> Unit
 ) {
     val extended = ShopSphereThemeTokens.extended
     var couponInput by remember { mutableStateOf("") }
-    var appliedCoupon by remember { mutableStateOf<Coupon?>(null) }
-    var couponError by remember { mutableStateOf<String?>(null) }
+    var showClearConfirmDialog by remember { mutableStateOf(false) }
 
-    val selectedItems = remember(cartItems) { cartItems.filter { it.selected } }
-    val groupedByVendor = remember(cartItems) { cartItems.groupBy { it.vendorName } }
-    val selectedVendorCount = remember(selectedItems) { selectedItems.map { it.vendorId }.distinct().size }
-    val subtotal = remember(selectedItems) { selectedItems.sumOf { it.lineTotalPkr } }
-    val shipping = selectedVendorCount * settings.standardShippingPkr
-    val discount = appliedCoupon?.calculateDiscount(subtotal) ?: 0.0
-    val grandTotal = (subtotal - discount + shipping).coerceAtLeast(0.0)
+    val groupedByVendor = cartState.groupedByVendor
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // Header matching My Cart mockup
+        // Header with Back button + Select All / Clear controls
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 16.dp),
+                .padding(start = 8.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("cart_back_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Go Back"
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "My Cart",
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onBackground,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "${cartItems.sumOf { it.quantity }} items across ${groupedByVendor.size} store(s)",
+                    text = if (cartState.items.isEmpty()) {
+                        "Unified multi-vendor bag"
+                    } else {
+                        "${cartState.totalItemCount} item${if (cartState.totalItemCount == 1) "" else "s"} across ${groupedByVendor.size} store${if (groupedByVendor.size == 1) "" else "s"}"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            if (cartItems.isNotEmpty()) {
-                val allSelected = cartItems.all { it.selected }
-                TextButton(
-                    onClick = {
-                        cartItems.forEach { onToggleSelected(it.id, !allSelected) }
+            if (cartState.items.isNotEmpty()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(
+                        onClick = onToggleSelectAll,
+                        modifier = Modifier.testTag("cart_toggle_select_all")
+                    ) {
+                        Text(
+                            text = if (cartState.allSelected) "Deselect all" else "Select all",
+                            color = extended.coralAccent,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
-                ) {
-                    Text(
-                        text = if (allSelected) "Deselect all" else "Select all",
-                        color = extended.coralAccent,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    TextButton(
+                        onClick = { showClearConfirmDialog = true },
+                        modifier = Modifier.testTag("cart_clear_all")
+                    ) {
+                        Text(
+                            text = "Clear",
+                            color = MaterialTheme.colorScheme.error,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
         }
 
-        if (cartItems.isEmpty()) {
-            Box(
-                modifier = Modifier.weight(1f),
-                contentAlignment = Alignment.Center
-            ) {
-                EmptyStateView(
-                    icon = Icons.Rounded.ShoppingCart,
-                    title = "Your shopping bag is empty",
-                    subtitle = "Add products from multiple verified Pakistani vendors into one unified cart.",
-                    ctaLabel = "Browse Marketplace",
-                    onCtaClick = onExploreCatalog
-                )
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                groupedByVendor.forEach { (vendorName, vendorItems) ->
-                    item(key = "vendor_hdr_$vendorName") {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(top = 6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Storefront,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = vendorName,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onBackground,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(Modifier.weight(1f))
-                            Text(
-                                text = "Subtotal ${formatPkr(vendorItems.filter { it.selected }.sumOf { it.lineTotalPkr })}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    items(vendorItems, key = { it.id }) { item ->
-                        CartLineItemCard(
-                            item = item,
-                            onToggle = { onToggleSelected(item.id, !item.selected) },
-                            onIncrement = { onUpdateQuantity(item.id, (item.quantity + 1).toInt()) },
-                            onDecrement = { onUpdateQuantity(item.id, (item.quantity - 1).toInt()) },
-                            onRemove = { onRemoveItem(item.id) }
-                        )
-                    }
+        when {
+            cartState.isLoading -> {
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    LoadingStateView()
                 }
+            }
 
-                // Coupon Application Card
-                item(key = "coupon_card") {
-                    Card(
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp, bottom = 12.dp)
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+            cartState.errorMessage != null -> {
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    ErrorStateView(message = cartState.errorMessage)
+                }
+            }
+
+            cartState.items.isEmpty() -> {
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    EmptyStateView(
+                        icon = Icons.Rounded.ShoppingCart,
+                        title = "Your shopping bag is empty",
+                        subtitle = "Add products from multiple verified Pakistani vendors into one unified cart.",
+                        ctaLabel = "Browse Marketplace",
+                        onCtaClick = onExploreCatalog
+                    )
+                }
+            }
+
+            else -> {
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    groupedByVendor.forEach { (vendorName, vendorItems) ->
+                        item(key = "vendor_hdr_$vendorName") {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(top = 6.dp)
+                            ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.LocalOffer,
-                                    contentDescription = "Coupon",
-                                    tint = extended.coralAccent,
+                                    imageVector = Icons.Rounded.Storefront,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = "Promo Code (try SHOP20 or WELCOME500)",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    text = vendorName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(Modifier.weight(1f))
+                                Text(
+                                    text = "Subtotal ${formatPkr(vendorItems.filter { it.selected }.sumOf { it.lineTotalPkr })}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Spacer(Modifier.height(8.dp))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                OutlinedTextField(
-                                    value = couponInput,
-                                    onValueChange = {
-                                        couponInput = it.uppercase()
-                                        couponError = null
-                                    },
-                                    placeholder = { Text("Enter code") },
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(12.dp)
-                                )
-                                Button(
-                                    onClick = {
-                                        val match = coupons.firstOrNull {
-                                            it.code.equals(couponInput.trim(), ignoreCase = true) && it.active
-                                        }
-                                        if (match == null) {
-                                            couponError = "Invalid or expired promo code"
-                                            appliedCoupon = null
-                                        } else if (subtotal < match.minPurchasePkr) {
-                                            couponError = "Min spend ${formatPkr(match.minPurchasePkr)} required"
-                                            appliedCoupon = null
-                                        } else {
-                                            appliedCoupon = match
-                                            couponError = null
-                                        }
-                                    },
-                                    shape = RoundedCornerShape(12.dp)
-                                ) {
-                                    Text("Apply")
+                        }
+
+                        items(vendorItems, key = { it.id }) { item ->
+                            val isPending = item.id in cartState.pendingItemIds
+                            CartLineItemCard(
+                                item = item,
+                                isPending = isPending,
+                                onToggle = { onToggleSelected(item.id) },
+                                onIncrement = { onIncrementQuantity(item.id) },
+                                onDecrement = { onDecrementQuantity(item.id) },
+                                onRemove = { onRemoveItem(item.id) }
+                            )
+                        }
+                    }
+
+                    // Coupon Application Card
+                    item(key = "coupon_card") {
+                        Card(
+                            shape = RoundedCornerShape(18.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp, bottom = 12.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.LocalOffer,
+                                        contentDescription = "Coupon",
+                                        tint = extended.coralAccent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "Promo Code (try SHOP20 or WELCOME500)",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
                                 }
-                            }
-                            if (couponError != null) {
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = couponError ?: "",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                            }
-                            if (appliedCoupon != null) {
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = "Applied ${appliedCoupon!!.code}: saving ${formatPkr(discount)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = extended.success,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                                Spacer(Modifier.height(8.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedTextField(
+                                        value = couponInput,
+                                        onValueChange = {
+                                            couponInput = it.uppercase()
+                                            onClearCouponError()
+                                        },
+                                        placeholder = { Text("Enter code") },
+                                        singleLine = true,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("cart_coupon_input"),
+                                        shape = RoundedCornerShape(12.dp)
+                                    )
+                                    Button(
+                                        onClick = { onApplyCoupon(couponInput, coupons) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.testTag("cart_apply_coupon_button")
+                                    ) {
+                                        Text("Apply")
+                                    }
+                                }
+                                if (cartState.couponError != null) {
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        text = cartState.couponError,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                                if (cartState.appliedCoupon != null) {
+                                    Spacer(Modifier.height(8.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = extended.success.copy(alpha = 0.12f)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = "Applied ${cartState.appliedCoupon.code}: saving ${formatPkr(cartState.discountPkr)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = extended.success,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            IconButton(
+                                                onClick = {
+                                                    couponInput = ""
+                                                    onClearCoupon()
+                                                },
+                                                modifier = Modifier
+                                                    .size(32.dp)
+                                                    .testTag("cart_remove_coupon_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Close,
+                                                    contentDescription = "Remove promo code",
+                                                    tint = extended.success,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            // Sticky Orange-Accented Cart Summary Sheet (matching My Cart mockup)
-            Surface(
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                color = MaterialTheme.colorScheme.surface,
-                shadowElevation = 12.dp
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 22.dp, vertical = 18.dp)
+                // Sticky Orange-Accented Cart Summary Sheet
+                Surface(
+                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 12.dp
                 ) {
-                    SummaryAmountRow("Subtotal", formatPkr(subtotal), extended.coralAccent)
-                    Spacer(Modifier.height(6.dp))
-                    SummaryAmountRow(
-                        "Delivery ($selectedVendorCount vendor shipment${if (selectedVendorCount == 1) "" else "s"})",
-                        formatPkr(shipping),
-                        extended.coralAccent
-                    )
-                    if (discount > 0.0) {
-                        Spacer(Modifier.height(6.dp))
-                        SummaryAmountRow("Discount", "-${formatPkr(discount)}", extended.success)
-                    }
-                    HorizontalDivider(
-                        modifier = Modifier.padding(vertical = 10.dp),
-                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "Total Payable",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = formatPkr(grandTotal),
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    Button(
-                        onClick = { onProceedToCheckout(appliedCoupon) },
-                        enabled = selectedItems.isNotEmpty(),
-                        shape = RoundedCornerShape(28.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = extended.coralAccent,
-                            contentColor = Color.White
-                        ),
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(54.dp)
-                            .testTag("cart_checkout_button")
+                            .padding(horizontal = 22.dp, vertical = 18.dp)
                     ) {
-                        Text(
-                            text = "Checkout (${selectedItems.sumOf { it.quantity }} items)",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold
+                        SummaryAmountRow("Subtotal", formatPkr(cartState.subtotalPkr), extended.coralAccent)
+                        Spacer(Modifier.height(6.dp))
+                        SummaryAmountRow(
+                            "Delivery (${cartState.selectedVendorCount} vendor shipment${if (cartState.selectedVendorCount == 1) "" else "s"})",
+                            formatPkr(cartState.shippingPkr),
+                            extended.coralAccent
                         )
+                        if (cartState.discountPkr > 0.0) {
+                            Spacer(Modifier.height(6.dp))
+                            SummaryAmountRow(
+                                "Promo Discount",
+                                "-${formatPkr(cartState.discountPkr)}",
+                                extended.success
+                            )
+                        }
+                        if (cartState.totalSavingsPkr > 0.0) {
+                            Spacer(Modifier.height(6.dp))
+                            SummaryAmountRow(
+                                "Total Savings",
+                                formatPkr(cartState.totalSavingsPkr),
+                                extended.success
+                            )
+                        }
+                        HorizontalDivider(
+                            modifier = Modifier.padding(vertical = 10.dp),
+                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Total Payable",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = formatPkr(cartState.grandTotalPkr),
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Button(
+                            onClick = { onProceedToCheckout(cartState.appliedCoupon) },
+                            enabled = cartState.canCheckout,
+                            shape = RoundedCornerShape(28.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = extended.coralAccent,
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp)
+                                .testTag("cart_checkout_button")
+                        ) {
+                            Text(
+                                text = "Checkout (${cartState.selectedItemCount} item${if (cartState.selectedItemCount == 1) "" else "s"})",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+
+    if (showClearConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirmDialog = false },
+            title = { Text("Clear shopping cart?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("This will remove all ${cartState.totalItemCount} item(s) currently in your cart.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearConfirmDialog = false
+                        onClearCart()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("cart_confirm_clear_button")
+                ) {
+                    Text("Clear Cart")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirmDialog = false }) {
+                    Text("Cancel")
+                }
+            },
+            shape = RoundedCornerShape(20.dp)
+        )
     }
 }
 
 @Composable
 private fun CartLineItemCard(
     item: CartItem,
+    isPending: Boolean,
     onToggle: () -> Unit,
     onIncrement: () -> Unit,
     onDecrement: () -> Unit,
@@ -358,28 +473,39 @@ private fun CartLineItemCard(
 ) {
     val extended = ShopSphereThemeTokens.extended
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(if (isPending) 0.72f else 1f)
+            .testTag("cart_item_card_${item.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Coral selection checkbox matching mockup
+        // Accessible 48dp touch target wrapping coral selection checkbox
         Box(
             modifier = Modifier
-                .size(26.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(if (item.selected) extended.coralAccent else MaterialTheme.colorScheme.surfaceVariant)
-                .clickable(onClick = onToggle),
+                .size(48.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onToggle)
+                .testTag("cart_select_${item.id}"),
             contentAlignment = Alignment.Center
         ) {
-            if (item.selected) {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = "Selected",
-                    tint = Color.White,
-                    modifier = Modifier.size(16.dp)
-                )
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (item.selected) extended.coralAccent else MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center
+            ) {
+                if (item.selected) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = "Selected ${item.productName}",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
         }
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(4.dp))
         Card(
             modifier = Modifier.weight(1f),
             shape = RoundedCornerShape(18.dp),
@@ -410,17 +536,21 @@ private fun CartLineItemCard(
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(top = 4.dp)
                         )
                         IconButton(
                             onClick = onRemove,
-                            modifier = Modifier.size(26.dp)
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("cart_remove_${item.id}")
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = "Remove item",
+                                contentDescription = "Remove ${item.productName}",
                                 tint = extended.coralAccent,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                     }
@@ -429,56 +559,88 @@ private fun CartLineItemCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = formatPkr(item.unitPricePkr),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        Column {
+                            Text(
+                                text = formatPkr(item.lineTotalPkr),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            if (item.originalPricePkr > item.unitPricePkr) {
+                                Text(
+                                    text = formatPkr(item.originalPricePkr * item.quantity),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textDecoration = TextDecoration.LineThrough
+                                )
+                            } else if (item.quantity > 1L) {
+                                Text(
+                                    text = "${formatPkr(item.unitPricePkr)} each",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceVariant,
+                            Box(
                                 modifier = Modifier
-                                    .size(28.dp)
+                                    .size(36.dp)
+                                    .clip(CircleShape)
                                     .clickable(onClick = onDecrement)
+                                    .testTag("cart_dec_${item.id}"),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Remove,
-                                        contentDescription = "Decrease quantity",
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = if (item.quantity <= 1L) Icons.Rounded.DeleteOutline else Icons.Rounded.Remove,
+                                            contentDescription = if (item.quantity <= 1L) "Remove ${item.productName}" else "Decrease quantity of ${item.productName}",
+                                            tint = if (item.quantity <= 1L) extended.coralAccent else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
                                 }
                             }
                             Text(
                                 text = item.quantity.toString(),
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.testTag("cart_qty_${item.id}")
                             )
-                            Surface(
-                                shape = CircleShape,
-                                color = extended.success,
+                            Box(
                                 modifier = Modifier
-                                    .size(28.dp)
+                                    .size(36.dp)
+                                    .clip(CircleShape)
                                     .clickable(onClick = onIncrement)
+                                    .testTag("cart_inc_${item.id}"),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Add,
-                                        contentDescription = "Increase quantity",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = extended.success,
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Add,
+                                            contentDescription = "Increase quantity of ${item.productName}",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -530,7 +692,6 @@ fun CheckoutScreen(
     ) -> Unit,
     onConfirmOrder: (
         address: Address,
-        paymentMethod: PaymentMethod,
         expressDelivery: Boolean
     ) -> Unit
 ) {
@@ -538,7 +699,6 @@ fun CheckoutScreen(
     var selectedAddressId by remember(addresses) {
         mutableStateOf(addresses.firstOrNull { it.defaultAddress }?.id ?: addresses.firstOrNull()?.id)
     }
-    var selectedPayment by remember { mutableStateOf(PaymentMethod.COD) }
     var expressDelivery by remember { mutableStateOf(false) }
     var showAddAddressDialog by remember { mutableStateOf(false) }
 
@@ -559,10 +719,15 @@ fun CheckoutScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 8.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("checkout_back_button")
+            ) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to Cart")
             }
             Spacer(Modifier.width(4.dp))
@@ -578,78 +743,75 @@ fun CheckoutScreen(
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Step 1: Payment Method
+            // Step 1: Payment Method (Cash on Delivery Only)
             item {
-                Text(
-                    text = "Choose Payment Method",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(Modifier.height(10.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PaymentMethod.entries.forEach { method ->
-                        val enabled = when (method) {
-                            PaymentMethod.COD -> settings.codEnabled
-                            PaymentMethod.JAZZCASH -> settings.jazzCashEnabled
-                            PaymentMethod.EASYPAISA -> settings.easypaisaEnabled
-                        }
-                        if (enabled) {
-                            Card(
-                                shape = RoundedCornerShape(16.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                border = BorderStroke(
-                                    1.2.dp,
-                                    if (selectedPayment == method) extended.coralAccent else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { selectedPayment = method }
-                                    .testTag("payment_${method.name.lowercase()}")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(extended.coralSoft),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = if (method == PaymentMethod.COD) Icons.Rounded.Payments else Icons.Rounded.AccountBalanceWallet,
-                                            contentDescription = method.label,
-                                            tint = extended.coralAccent
-                                        )
-                                    }
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = method.label,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            text = method.subtitle,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    RadioButton(
-                                        selected = selectedPayment == method,
-                                        onClick = { selectedPayment = method },
-                                        colors = RadioButtonDefaults.colors(selectedColor = extended.coralAccent)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (selectedPayment != PaymentMethod.COD) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Payment Method",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(50.dp),
+                        color = extended.successSoft
+                    ) {
                         Text(
-                            text = "Note: Online wallet orders are created with status 'Pending Verification' until server-side provider confirmation completes.",
+                            text = "COD Only",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = extended.success,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.5.dp, extended.coralAccent),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("payment_cod")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(extended.coralSoft),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Payments,
+                                contentDescription = PaymentMethod.COD.label,
+                                tint = extended.coralAccent,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = PaymentMethod.COD.label,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Pay cash to the courier at your doorstep. Instant receipt & tracking ID generated upon placing order.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        RadioButton(
+                            selected = true,
+                            onClick = null,
+                            colors = RadioButtonDefaults.colors(selectedColor = extended.coralAccent)
                         )
                     }
                 }
@@ -865,7 +1027,7 @@ fun CheckoutScreen(
                 Spacer(Modifier.height(14.dp))
                 Button(
                     onClick = {
-                        selectedAddress?.let { onConfirmOrder(it, selectedPayment, expressDelivery) }
+                        selectedAddress?.let { onConfirmOrder(it, expressDelivery) }
                     },
                     enabled = !busy && selectedAddress != null && selectedItems.isNotEmpty(),
                     shape = RoundedCornerShape(28.dp),
@@ -886,7 +1048,7 @@ fun CheckoutScreen(
                         )
                     } else {
                         Text(
-                            text = "Place Order • ${formatPkr(grandTotal)}",
+                            text = "Place COD Order • ${formatPkr(grandTotal)}",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold
                         )
